@@ -94,7 +94,8 @@ test_flags_never_change_or_close_a_thread() {
 }
 
 test_flags_do_not_use_the_network() {
-  shop; git remote add origin "ext::sh -c 'touch $TMP/touched'"; git config protocol.ext.allow always
+  printf '#!/bin/sh\ntouch "%s/touched"\n' "$TMP" > "$TMP/remote"; chmod +x "$TMP/remote"
+  shop; git remote add origin "ext::$TMP/remote"; git config protocol.ext.allow always
   git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none
   side; save_ok t
   f=$(printf '%s' "$OUT" | sed 's/^saved //'); sed 's/^head: .*/head: 1234567890abcdef1234567890abcdef12345678/' "$f" > "$TMP/x"; mv "$TMP/x" "$f"

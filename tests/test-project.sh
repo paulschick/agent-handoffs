@@ -107,7 +107,7 @@ test_threads_from_before_a_remote_was_added() {
   cd shop || exit 1
   ok show early; has "$OUT" "file: $STORE/shop/early.md"
   save_ok early Again
-  eq "$(tree "$STORE")" "./shop/both.md$NL./shop/early.md" "saved in place"
+  eq "$(tree "$STORE/shop")$(ls "$STORE")" "./both.md$NL./early.mdshop" "saved in place"
   mkdir "$STORE/other"; cp "$STORE/shop/both.md" "$STORE/other/both.md"
   bad show both; has "$ERR" "$STORE/other/both.md"; has "$ERR" "$STORE/shop/both.md"
 }

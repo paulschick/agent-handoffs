@@ -74,7 +74,7 @@ test_save_again_replaces() {
   hasnt "$(cat "$STORE/acme__shop/t.md")" "# One"
   save_ok "$STORE/acme__shop/t.md" three "# Three"
   has "$(cat "$STORE/acme__shop/t.md")" "# Three"
-  eq "$(tree "$STORE")" "./acme__shop/t.md" "no temporary files left"
+  eq "$(tree "$STORE/acme__shop")" "./t.md" "no temporary files left"
 }
 
 test_rejects_bad_names_and_paths() {

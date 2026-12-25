@@ -4,7 +4,8 @@ set -u
 export LC_ALL=C
 umask 077
 # A git hook sets these, and they would point every git call here at the wrong repository.
-unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_NAMESPACE
+unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_NAMESPACE \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 # In a partial clone, looking up a missing commit would otherwise fetch it from the network.
 export GIT_NO_LAZY_FETCH=1
@@ -18,6 +19,7 @@ trap '[ -z "$TMP_FILE" ] || rm -f "$TMP_FILE"' EXIT
 trap 'exit 130' INT TERM
 
 die() { echo "handoff: $*" >&2; exit 1; }
+warn() { echo "handoff: warning: $*" >&2; }
 real() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 lower() { tr '[:upper:]' '[:lower:]'; }
 
@@ -148,6 +150,60 @@ secret_lines() { grep -anE -e "$SECRETS" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $
 
 trim() { printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
 
+# claim <folder> <name>: creates an empty <name>.md, or <name>-2.md and so on, and sets CLAIMED to it.
+claim() {
+  local n=1 file=$1/$2.md
+  # With noclobber the shell creates the file only if nothing has that name, even when two sessions try at once.
+  until (set -C; : > "$file") 2>/dev/null; do
+    [ -e "$file" ] || [ -L "$file" ] || die "cannot write in $1"
+    n=$((n + 1)) file=$1/$2-$n.md
+  done
+  CLAIMED=$file
+}
+
+store_has_git() { [ -e "$STORE/.git" ] && git --version > /dev/null 2>&1; }
+
+# Naming .git here stops git from ever finding a repository around the store instead.
+store_git() {
+  (cd "$STORE" && GIT_TERMINAL_PROMPT=0 git --git-dir="$STORE/.git" --work-tree="$STORE" \
+    -c core.excludesFile=/dev/null -c core.autocrlf=false -c commit.gpgSign=false "$@" < /dev/null)
+}
+
+try_commit() {
+  local message=$1
+  store_git add -A -- . ':(exclude,glob)**/.tmp.*' ':(exclude,glob)**/.DS_Store' || return 1
+  ! store_git diff --cached --quiet || return 0
+  set --
+  [ -n "$(store_git config user.name)" ] || set -- "$@" -c user.name=handoff
+  [ -n "$(store_git config user.email)" ] || set -- "$@" -c user.email=handoff@localhost
+  # When another session commits these files first, there is nothing left to commit, and that is fine.
+  store_git "$@" commit -q -m "$message" || store_git diff --cached --quiet
+}
+
+# Commits everything in the store, so it also picks up what an earlier failed commit missed.
+commit_store() {
+  local error tries=0
+  store_has_git || return 0
+  until error=$(try_commit "$1" 2>&1); do
+    tries=$((tries + 1))
+    # Another session may be committing at this moment.
+    case $error in *[Ll]ock*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
+    warn "the store commit failed, and the next save will retry it: $(printf '%s' "$error" | head -n 1)"
+    return 1
+  done
+}
+
+# Copies the current version to .history, unless the store's git already has it.
+keep_version() {
+  local project=${THREAD%/*} folder
+  [ -f "$THREAD" ] || return 0
+  if store_has_git && ! store_git status --porcelain -- "$THREAD" 2>&1 | grep -q .; then return 0; fi
+  folder=$STORE/.history/${project##*/}
+  mkdir -p "$folder" || die "nothing saved. Cannot create $folder"
+  claim "$folder" "$(basename "$THREAD" .md)-$(date -u +%Y%m%dT%H%M%SZ)"
+  cat "$THREAD" > "$CLAIMED" || die "nothing saved. Cannot write $CLAIMED"
+}
+
 cmd_save() {
   [ $# -eq 1 ] || usage
   local first='' second='' body next lines dir pdir
@@ -180,20 +236,11 @@ cmd_save() {
       printf 'saved: %s\n---\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
       printf '%s' "$body"
   } > "$TMP_FILE" || die "cannot write in $pdir"
+  keep_version
   mv -f "$TMP_FILE" "$THREAD" || die "cannot write $THREAD"
   TMP_FILE=
   echo "saved $THREAD"
-}
-
-# claim <folder> <name>: creates an empty <name>.md, or <name>-2.md and so on, and sets CLAIMED to it.
-claim() {
-  local n=1 file=$1/$2.md
-  # With noclobber the shell creates the file only if nothing has that name, even when two sessions try at once.
-  until (set -C; : > "$file") 2>/dev/null; do
-    [ -e "$file" ] || [ -L "$file" ] || die "cannot write in $1"
-    n=$((n + 1)) file=$1/$2-$n.md
-  done
-  CLAIMED=$file
+  commit_store "save ${THREAD#"$STORE"/}" || true
 }
 
 cmd_done() {
@@ -227,6 +274,7 @@ cmd_done() {
   TMP_FILE=
   rm -f "$THREAD" || die "saved $CLAIMED, but cannot remove $THREAD"
   echo "finished $CLAIMED"
+  commit_store "finish ${THREAD#"$STORE"/}" || true
 }
 
 # epoch <UTC time>: seconds, worked out here because BSD and GNU date read times in different ways.

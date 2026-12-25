@@ -31,6 +31,10 @@ plain_store() {
   echo "dir=$STORE" > "$HOME/.config/handoff/config"
 }
 
+git_store() { plain_store; git -C "$STORE" init -q; }
+commits() { git -C "$STORE" rev-list --count HEAD 2>/dev/null || echo 0; }
+clean() { eq "$(git -C "$STORE" status --porcelain)" "" "store has uncommitted files"; }
+
 g() { git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
 # repo <path> [origin-url]: a repository with one commit on main
 repo() {
@@ -42,24 +46,32 @@ repo() {
 }
 tree() { (cd "$1" && find . -type f ! -path './.git/*' ! -path './.git-off/*' | sort); }
 
+run_one() {
+  if (
+    TMP=$(cd "$(mktemp -d)" && pwd -P)
+    trap 'chmod -R u+w "$TMP"; rm -rf "$TMP"' EXIT
+    export HOME=$TMP/home
+    mkdir "$HOME" && cd "$HOME" || exit 1
+    "$1"
+  ) > "$logs/$1" 2>&1; then
+    echo "ok   $1"
+  else
+    printf 'FAIL %s\n%s\n' "$1" "$(cat "$logs/$1")"
+    touch "$logs/failed"
+  fi
+}
+
+# Four tests at a time, so that a slow file does not hold up the run.
 run_tests() {
-  local t status=0 log
-  log=$(mktemp)
+  local t n=0
+  logs=$(mktemp -d)
   for t in $(declare -F | sed -n 's/^declare -f \(test_.*\)/\1/p'); do
-    if (
-      TMP=$(cd "$(mktemp -d)" && pwd -P)
-      trap 'chmod -R u+w "$TMP"; rm -rf "$TMP"' EXIT
-      export HOME=$TMP/home
-      mkdir "$HOME" && cd "$HOME" || exit 1
-      "$t"
-    ) > "$log" 2>&1; then
-      echo "ok   $t"
-    else
-      echo "FAIL $t"
-      cat "$log"
-      status=1
-    fi
+    run_one "$t" &
+    n=$((n + 1))
+    [ $((n % 4)) -ne 0 ] || wait
   done
-  rm -f "$log"
-  exit $status
+  wait
+  [ ! -e "$logs/failed" ]; n=$?
+  rm -rf "$logs"
+  exit $n
 }
