@@ -35,7 +35,8 @@ test_bad_answers_change_nothing() {
   for args in "--dir rel --storage git" "--dir $HOME --storage git" "--dir / --storage git" "--dir ${HOME%/*} --storage git" \
     "--dir $HOME/a/../b --storage git" "--dir $HOME/x" "--storage git" "--dir $HOME/x --storage zip" "--dir" "--what" \
     "--dir $HOME/docs --storage git" "--dir $HOME/vault --storage git" "--dir $HOME/x --storage plain --remote r" \
-    "--dir $HOME/x --storage git --remote https://u:p@example.com/r.git" "--dir $HOME/x --storage git --remote --upload-pack=x"; do
+    "--dir $HOME/x --storage git --remote https://u:p@example.com/r.git" "--dir $HOME/x --storage git --remote --upload-pack=x" \
+    "--dir $HOME/x --storage git --remote https://u:p@example.com" "--dir $HOME/x --storage git --remote ssh://u:p@example.com/r.git"; do
     # shellcheck disable=SC2086
     bad setup $args; [ -n "$ERR" ] || fail "no message for $args"; hasnt "$ERR" "u:p"
   done

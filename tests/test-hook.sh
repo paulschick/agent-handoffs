@@ -48,4 +48,13 @@ test_control_characters_are_not_printed() {
   ok list; hasnt "$OUT" "$(printf '\033')"; ok list --hook; hasnt "$OUT" "$(printf '\033')"; has "$OUT" "red b"
 }
 
+test_the_plugin_hook_runs_the_script() {
+  plain_store; save_ok t
+  hooks=$ROOT/plugins/handoff/hooks/hooks.json
+  eq "$(sed -n 's/.*"matcher": "\(.*\)".*/\1/p' "$hooks")" "startup|clear"
+  command=$(sed -n 's/.*"command": "\(.*\)",$/\1/p' "$hooks" | sed 's/\\"/"/g')
+  export CLAUDE_PLUGIN_ROOT=$ROOT/plugins/handoff
+  has "$(sh -c "$command" < /dev/null)" "- t (saved just now)"
+}
+
 run_tests

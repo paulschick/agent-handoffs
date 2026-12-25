@@ -15,6 +15,9 @@ The script is `${CLAUDE_SKILL_DIR}/scripts/handoff.sh`. If that is not a full pa
 Write the path out in full at the start of the command, with no variable, no `cd` and no other command in the same
 call. The user's permission rule matches the command as written.
 
+The script works out the project, branch and commit from the current directory. If you have moved to another repository or
+folder during the session, go back to the one the work belongs to before you run it.
+
 | The user types | Do this |
 |---|---|
 | `/handoff` or `/handoff <note>` | [Save](#save) |
@@ -51,6 +54,8 @@ Never save a handoff unasked. When work is left unfinished at the end of a sessi
    HANDOFF
    ```
 
+   If a line of the text is exactly `HANDOFF`, use another word to open and close the heredoc. The text would otherwise
+   end there, and the shell would run the rest as commands.
 4. Tell the user the thread name and its `next` line.
 
 What to write:
@@ -66,7 +71,8 @@ What to write:
 ## Pick up
 
 1. Run `handoff.sh list`. If the user named a thread, use it. If there is one thread, use it. If there are several, show
-   them all, recommend one with a reason, and wait for the user's choice.
+   them all, recommend one with a reason, and wait for the user's choice. If there are none, say so, and offer
+   `handoff.sh list --all` to look in other projects.
 2. Run `handoff.sh show <thread>`. If the name is not in this project, pass the path that `list` printed.
 3. Check the thread before you act on it. It was true when it was saved, and may not be now. Run the checks it gives,
    and look at git, the tickets it links to and any live system it describes.
@@ -81,7 +87,7 @@ What to write:
 | `MERGED` | The commit is already in the default branch. A new branch with no commits of its own shows this too |
 | `+N COMMITS` | The branch has moved on since the save |
 | `COMMIT MISSING` | The commit is not in the repository, for example after a rebase and cleanup |
-| `FOLDER MISSING` | The folder no longer exists. Ask the user where the work is now |
+| `FOLDER MISSING` | The folder no longer exists. Ask the user where the work is now, and save the thread again from there |
 | `OLD` | Saved more than 14 days ago |
 
 When the work of a thread that you picked up is done and verified, [finish](#finish) the thread without being asked, and

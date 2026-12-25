@@ -20,13 +20,13 @@ cheap.
 
 ## Evidence
 
-Each row is one live session, with the rules passed by `--settings`.
+Each result is one live session, with the rules passed by `--settings`.
 
 | Rule | Default mode | Auto mode |
 |---|---|---|
 | `Bash(<path> *)` | no prompt | no prompt, no classifier |
 | `Bash(<path with * for the version folder> *)` | no prompt | rule ignored, classifier approved |
-| The four rules above | no prompt | not tested |
+| The four rules above | no prompt | no prompt, no classifier |
 
 `Bash(<path> list *)` also matches a bare `list` with no arguments.
 

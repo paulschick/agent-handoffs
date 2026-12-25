@@ -64,9 +64,30 @@ test_list_all_groups_by_project() {
   mkdir -p "$HOME/.notes"; cd "$HOME/.notes" || exit 1; save_ok three "Notes next"
   cd / || exit 1
   ok list --all
-  has "$OUT" "acme__shop: 2 open threads"; has "$OUT" ".notes: 1 open thread"
-  has "$OUT" "file: $STORE/acme__shop/one.md"; has "$OUT" "file: $STORE/.notes/three.md"; has "$OUT" "next: Notes next"
+  shop=${OUT#*acme__shop: 2 open threads$NL}; [ "$shop" != "$OUT" ] || fail "no acme__shop group: $OUT"
+  notes=${OUT#*.notes: 1 open thread$NL}; [ "$notes" != "$OUT" ] || fail "no .notes group: $OUT"
+  shop=${shop%%.notes: *}; notes=${notes%%acme__shop: *}
+  has "$shop" "$STORE/acme__shop/one.md"; has "$shop" "$STORE/acme__shop/two.md"; hasnt "$shop" three
+  has "$notes" "$STORE/.notes/three.md"; has "$notes" "next: Notes next"; hasnt "$notes" one.md
   bad list --nope
+}
+
+test_a_save_during_done_is_not_lost() {
+  plain_store; mkdir w; cd w || exit 1
+  for n in 1 2 3 4 5 6 7 8; do
+    save_ok "t$n" old "# Old"
+    "$BASH" "$HANDOFF" done "t$n" <<< Closing > /dev/null 2>> "$TMP/errors" &
+    "$BASH" "$HANDOFF" save "t$n" <<< "next: new$NL${NL}# New" > /dev/null 2>> "$TMP/errors" &
+    wait
+    grep -rq "# New" "$STORE/w" || fail "the new save is gone after round $n"
+  done
+  eq "$(cat "$TMP/errors")" ""; eq "$(find "$STORE" -name '.tmp*')" ""
+}
+
+test_folders_named_done() {
+  STORE=$HOME/done/handoffs; ok setup --dir "$STORE" --storage plain
+  mkdir -p done; cd done || exit 1
+  save_ok t; save_ok t; ok show t; has "$OUT" "flags: none"; ok done t <<< x; bad done "${OUT#finished }" <<< x
 }
 
 run_tests

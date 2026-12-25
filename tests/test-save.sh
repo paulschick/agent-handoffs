@@ -4,7 +4,7 @@ shop() { plain_store; repo "$HOME/code/shop" https://example.com/acme/shop.git; 
 
 test_no_config_says_to_run_setup() {
   repo r https://example.com/acme/shop.git; cd r || exit 1
-  for c in "list" "show x" "save x"; do
+  for c in "list" "list --all" "show x" "save x" "done x"; do
     bad $c <<< "next: a$NL${NL}b"
     has "$ERR" "setup"
   done
@@ -70,7 +70,10 @@ test_body_is_saved_byte_for_byte() {
 test_save_again_replaces() {
   shop
   save_ok t one "# One"
+  # A second link to the old file shows whether the save replaced the file or wrote into it.
+  ln "$STORE/acme__shop/t.md" "$TMP/old"
   save_ok t two "# Two"
+  has "$(cat "$TMP/old")" "# One" "old file was written into"
   hasnt "$(cat "$STORE/acme__shop/t.md")" "# One"
   save_ok "$STORE/acme__shop/t.md" three "# Three"
   has "$(cat "$STORE/acme__shop/t.md")" "# Three"
@@ -118,6 +121,13 @@ test_rejects_secrets_without_printing_them() {
   done
   eq "$(tree "$STORE")" ""
   save_ok t "ok" "task-some-long-hyphenated-branch-name, risk-ant-colony-0123456789, sk-learn, AKIA, ghp_short"
+}
+
+test_carriage_returns_do_not_hide_a_secret() {
+  shop; save_ok t; before=$(cat "$STORE/acme__shop/t.md")
+  bad save t <<< "next: use sk-""ant-$(printf '\r')api03-abcdefghij0123456789$NL${NL}b"; has "$ERR" "line: 1"
+  bad done t <<< "used sk-""ant-$(printf '\r')api03-abcdefghij0123456789"; has "$ERR" "line: 1"
+  eq "$(cat "$STORE/acme__shop/t.md")" "$before"
 }
 
 run_tests

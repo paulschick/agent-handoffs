@@ -81,4 +81,20 @@ saves_at_once() {
 test_saves_at_the_same_time_plain() { plain_store; saves_at_once; }
 test_saves_at_the_same_time_git() { git_store; saves_at_once; clean; }
 
+test_the_users_own_hooks_do_not_run() {
+  mkdir hooks template template/hooks; printf '#!/bin/sh\ntouch "%s/ran"\nexit 1\n' "$TMP" > hooks/pre-commit; chmod +x hooks/pre-commit
+  cp hooks/pre-commit template/hooks/
+  git config --global core.hooksPath "$HOME/hooks"; git config --global init.templateDir "$HOME/template"
+  STORE=$HOME/store; ok setup --dir "$STORE" --storage git; save_ok t; eq "$ERR" ""; eq "$(commits)" 1
+  git config --global --unset core.hooksPath; save_ok t two; eq "$ERR" ""; eq "$(commits)" 2
+  [ ! -e "$TMP/ran" ] || fail "a hook ran"
+}
+
+test_uncommitted_version_is_kept_with_untracked_files_hidden() {
+  git config --global status.showUntrackedFiles no
+  git_store; work; mkdir -p "$STORE/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
+  save_ok t one "# One"; has "$ERR" "failed"; hasnt "$ERR:" "it: :"
+  save_ok t two "# Two"; has "$(cat "$STORE"/.history/work/t-*)" "# One"
+}
+
 run_tests

@@ -140,4 +140,10 @@ test_unusual_directories() {
   save_ok t; ok show t
 }
 
+test_dir_is_set_again_when_the_folder_moved() {
+  plain_store; repo old https://example.com/acme/shop.git; (cd old && save_ok t)
+  mv old new; cd new || exit 1
+  ok list; has "$OUT" "FOLDER MISSING"; save_ok t; dir_is t "$HOME/new"; has "$OUT" "flags: none"
+}
+
 run_tests

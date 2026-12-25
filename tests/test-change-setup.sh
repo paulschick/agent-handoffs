@@ -14,7 +14,7 @@ warned_once() { eq "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" 1 "warning line
 
 test_push_every_save_and_catch_up() {
   bare; used_store git
-  ok setup --remote "$REMOTE"; eq "$ERR" ""; has "$OUT" "pushed to $REMOTE"; pushed
+  ok setup --remote "$REMOTE"; eq "$ERR" ""; has "$OUT" "pushed to $REMOTE"; pushed; eq "$(tree "$STORE")" "$FILES"
   save_ok t v3; eq "$ERR" ""; pushed
   mv "$REMOTE" "$REMOTE.away"; save_ok t v4; warned_once "push"; has "$(cat "$STORE/work/t.md")" "next: v4"
   mv "$REMOTE.away" "$REMOTE"; save_ok t v5; eq "$ERR" ""; pushed
@@ -23,7 +23,7 @@ test_push_every_save_and_catch_up() {
 
 test_failed_commit_and_push_warn_once() {
   bare; used_store git; ok setup --remote "$REMOTE"; rm -rf "$REMOTE"
-  printf '#!/bin/sh\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
+  mkdir -p "$STORE/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
   save_ok t v3; warned_once "commit"
 }
 
@@ -42,7 +42,7 @@ test_remote_that_cannot_be_reached() {
 
 test_stop_pushing() {
   bare; used_store git; ok setup --remote "$REMOTE"; ok setup --storage git; has "$OUT" "pushed to"
-  ok setup --remote none; has "$OUT" "local git"; pushed; before=$(git -C "$REMOTE" rev-parse HEAD)
+  ok setup --remote none; has "$OUT" "local git"; pushed; eq "$(tree "$STORE")" "$FILES"; before=$(git -C "$REMOTE" rev-parse HEAD)
   save_ok t v3; eq "$(git -C "$REMOTE" rev-parse HEAD)" "$before"
 }
 
@@ -98,6 +98,37 @@ test_move_and_git_off_together() {
 test_old_store_is_gone() {
   used_store git; rm -rf "$STORE"; bad list; has "$ERR" "does not exist"
   ok setup --dir "$HOME/two" --storage git; has "$ERR" "no longer exists"; ok list
+}
+
+test_a_token_in_the_remote_is_refused() {
+  used_store git; bad setup --remote "https://gh""p_abcdefghij0123456789@example.com/a/b.git"
+  hasnt "$ERR" abcdefghij; hasnt "$(cat "$STORE/.git/config")" abcdefghij
+}
+
+test_ssh_remotes_with_a_user_are_accepted() {
+  used_store git; export GIT_SSH_COMMAND=false
+  for url in git@example.com:a/b.git ssh://git@example.com:22/a/b.git "ssh://git@[::1]/a/b.git" https://example.com/@a/b.git; do
+    git -C "$STORE" remote remove origin 2>/dev/null
+    git config --global url."$HOME/nowhere/".insteadOf https://example.com/
+    ok setup --remote "$url"; eq "$(git -C "$STORE" config remote.origin.url)" "$url"
+  done
+}
+
+test_a_remote_that_never_answers() {
+  used_store git; printf '#!/bin/sh\nsleep 60\n' > "$TMP/ssh"; chmod +x "$TMP/ssh"
+  git -C "$STORE" remote add origin git@example.com:sam/x.git
+  export GIT_SSH_COMMAND=$TMP/ssh HANDOFF_PUSH_SECONDS=2; SECONDS=0
+  save_ok t v3; warned_once "no answer"; [ $SECONDS -lt 12 ] || fail "took $SECONDS seconds"
+}
+
+test_a_failing_remote_is_tried_once() {
+  used_store git; git -C "$STORE" remote add origin "$HOME/blockers.git"
+  mkdir "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec "%s" "$@"\n' "$TMP" "$(command -v git)" > "$TMP/bin/git"; chmod +x "$TMP/bin/git"
+  PATH=$TMP/bin:$PATH; save_ok t v3; warned_once blockers; eq "$(grep -c ' push ' "$TMP/calls")" 1
+}
+
+test_plain_storage_with_no_remote() {
+  used_store git; ok setup --storage plain --remote none --yes; has "$OUT" "plain folder"; eq "$(tree "$STORE")" "$FILES"
 }
 
 run_tests

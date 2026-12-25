@@ -19,7 +19,12 @@ h() {
   ERR=$(cat "$TMP/err")
 }
 ok() { h "$@"; [ $CODE -eq 0 ] || fail "handoff $1 exited $CODE: $ERR"; }
-bad() { h "$@"; [ $CODE -ne 0 ] || fail "handoff $1 should have failed, printed: $OUT"; }
+# A rejection has a message of its own, which a crash does not.
+bad() {
+  h "$@"
+  [ $CODE -ne 0 ] || fail "handoff $1 should have failed, printed: $OUT"
+  case $ERR in "handoff: "* | "usage: "*) ;; *) fail "handoff $1 crashed: $ERR" ;; esac
+}
 
 # save_ok <thread> [next] [body]
 save_ok() { ok save "$1" <<< "next: ${2:-Do the next thing.}$NL$NL${3:-# Body}"; }

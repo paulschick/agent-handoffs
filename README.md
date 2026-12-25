@@ -6,7 +6,8 @@ any directory, with no setup per repository.
 - **It works anywhere.** Worktrees and subdirectories share the handoffs of their repository. Folders without git work
   too.
 - **Open and finished work stay apart.** A finished handoff moves out of the way and is kept.
-- **Nothing is lost.** Every save keeps the version before it, in local git or as dated copies.
+- **Earlier versions are kept,** in local git or as dated copies. If two sessions save the same thread at the same
+  moment, the last one wins.
 - **Stale handoffs are flagged.** You see when a branch was merged, deleted or has moved on.
 
 It is one bash script and one skill. It runs on macOS and Linux, with bash 3.2 or later. Git is optional.

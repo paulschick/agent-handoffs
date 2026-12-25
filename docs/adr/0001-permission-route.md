@@ -1,6 +1,6 @@
 # Approve saves with one allow rule in the user's settings
 
-Status: accepted
+Status: accepted. Extended by [0002](0002-one-rule-per-command.md), which covers the other commands.
 
 Tested on 2026-12-24 with Claude Code 2.1.358 on macOS, model Sonnet 5.6.
 

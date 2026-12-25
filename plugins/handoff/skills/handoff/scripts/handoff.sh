@@ -135,12 +135,15 @@ find_adopted() {
   [ -z "$found" ] || THREAD=$found
 }
 
-# field <file> <name>: one value from the thread's front matter
+# Whether THREAD is in a done folder. A store or a project can itself be named done.
+is_finished() { case ${THREAD%/*} in "$STORE"/*/done) return 0 ;; esac; return 1; }
+
+# field <file> <name>: one value from the thread's front matter, or nothing if another session just moved the file
 field() {
   awk -v key="$2:" '
     NR == 1 { if ($0 != "---") exit; next }
     $0 == "---" { exit }
-    index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/^ /, "", v); print v; exit }' "$1"
+    index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/^ /, "", v); print v; exit }' "$1" 2>/dev/null
 }
 
 SECRETS='-----BEGIN [A-Z0-9 ]*PRIVATE KEY'
@@ -150,7 +153,7 @@ SECRETS=$SECRETS'|xox[a-z]-[A-Za-z0-9-]{10}|xapp-[A-Za-z0-9-]{10}'
 SECRETS=$SECRETS'|sk-(ant|proj|svcacct|admin)-[A-Za-z0-9_-]{10}|sk-[A-Za-z0-9]{20})'
 
 # Reads text on standard input. Prints the line numbers that look like secrets, never the text.
-secret_lines() { grep -anE -e "$SECRETS" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//'; }
+secret_lines() { tr -d '\r' | grep -anE -e "$SECRETS" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//'; }
 
 trim() { printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
 
@@ -167,23 +170,39 @@ claim() {
 
 store_has_git() { [ -e "$STORE/.git" ] && git --version > /dev/null 2>&1; }
 
-# Naming .git here stops git from ever finding a repository around the store instead.
+# Naming .git here stops git from ever finding a repository around the store instead. The other settings keep the
+# user's own ignore rules, signing and hooks, which are meant for code, away from the store.
 store_git() {
   (cd "$STORE" && GIT_TERMINAL_PROMPT=0 git --git-dir="$STORE/.git" --work-tree="$STORE" \
-    -c core.excludesFile=/dev/null -c core.autocrlf=false -c commit.gpgSign=false "$@" < /dev/null)
+    -c core.excludesFile=/dev/null -c core.autocrlf=false -c commit.gpgSign=false \
+    -c core.hooksPath="$STORE/.git/hooks" "$@" < /dev/null)
 }
 
-# For commands that reach the remote. An agent cannot answer a prompt, and must not wait long for a dead network.
+# For commands that reach the remote. An agent cannot answer a prompt, and a remote may never answer at all, so this
+# stops after 30 seconds. HANDOFF_PUSH_SECONDS changes that for the tests.
 store_git_remote() {
-  local ssh=${GIT_SSH_COMMAND:-$(store_git config core.sshCommand || echo ssh)}
-  GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=10" \
-    store_git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" 2>&1
+  local ssh=${GIT_SSH_COMMAND:-$(store_git config core.sshCommand || echo ssh)} limit=${HANDOFF_PUSH_SECONDS:-30} pid
+  # Job control gives git a process group of its own, so that its ssh or http helper is stopped with it.
+  set -m
+  GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no" store_git "$@" 2>&1 &
+  pid=$!
+  set +m
+  SECONDS=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$limit" ]; then
+      kill -TERM -- "-$pid"
+      echo "no answer after $limit seconds"
+      return 1
+    fi
+    sleep 0.1
+  done
+  wait "$pid"
 }
 
 remote_name() { store_git remote | grep -x origin || store_git remote | head -n 1; }
 
 # The first line of an error, without any password that a URL in it holds
-first_line() { printf '%s\n' "$1" | head -n 1 | sed 's|://[^/@ ]*@|://|g'; }
+first_line() { printf '%s\n' "${1:-git gave no reason}" | head -n 1 | sed 's|://[^/@ ]*@|://|g'; }
 
 try_commit() {
   local message=$1
@@ -202,7 +221,7 @@ commit_store() {
   until error=$(try_commit "$1" 2>&1); do
     tries=$((tries + 1))
     # Another session may be committing at this moment, or may just have committed these files ("On branch ...").
-    case $error in *[Ll]ock* | 'On branch '* | 'HEAD detached '*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
+    case $error in *".lock': File exists"* | *'cannot lock ref'* | 'On branch '* | 'HEAD detached '*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
     warn "the store commit failed, and the next save will retry it: $(first_line "$error")"
     return 1
   done
@@ -216,7 +235,7 @@ push_store() {
   [ -n "$remote" ] && store_git rev-parse -q --verify HEAD > /dev/null || return 0
   until error=$(store_git_remote push -q "$remote" HEAD); do
     tries=$((tries + 1))
-    case $error in *[Ll]ock* | *'incorrect old value'*) [ $tries -lt 10 ] && sleep 0.2 && continue ;; esac
+    case $error in *'cannot lock ref'* | *'incorrect old value'*) [ $tries -lt 10 ] && sleep 0.2 && continue ;; esac
     warn "the push to the store's remote failed, and the next save will retry it: $(first_line "$error")"
     return 1
   done
@@ -226,11 +245,14 @@ push_store() {
 keep_version() {
   local project=${THREAD%/*} folder
   [ -f "$THREAD" ] || return 0
-  if store_has_git && ! store_git status --porcelain -- "$THREAD" 2>&1 | grep -q .; then return 0; fi
+  if store_has_git && ! store_git status --porcelain --untracked-files=all -- "$THREAD" 2>&1 | grep -q .; then return 0; fi
   folder=$STORE/.history/${project##*/}
   mkdir -p "$folder" || die "nothing saved. Cannot create $folder"
   claim "$folder" "$(basename "$THREAD" .md)-$(date -u +%Y%m%dT%H%M%SZ)"
-  cat "$THREAD" > "$CLAIMED" || die "nothing saved. Cannot write $CLAIMED"
+  cat "$THREAD" 2>/dev/null > "$CLAIMED" && return
+  rm -f "$CLAIMED"
+  # Another session may have finished the thread at this moment. Its text is then in done, and nothing is lost.
+  [ ! -e "$THREAD" ] || die "nothing saved. Cannot copy the current version to $folder"
 }
 
 cmd_save() {
@@ -239,7 +261,7 @@ cmd_save() {
   load_store
   load_project
   find_thread "$1"
-  case $THREAD in */done/*) die "this thread is finished: $THREAD" ;; esac
+  ! is_finished || die "this thread is finished: $THREAD"
 
   # The extra x keeps trailing newlines, which $(...) would drop.
   IFS= read -r first
@@ -258,9 +280,11 @@ cmd_save() {
   [ "$(real "$pdir")" = "$pdir" ] || die "refusing to follow a symlink: $pdir"
   dir=
   [ ! -f "$THREAD" ] || dir=$(field "$THREAD" dir)
+  # Later saves keep dir, unless that folder is gone. The work is then wherever this session runs.
+  [ -d "$dir" ] || dir=$MAIN
   TMP_FILE=$(mktemp "$pdir/.tmp.XXXXXX") || die "cannot write in $pdir"
   {
-    printf -- '---\nnext: %s\ndir: %s\n' "$next" "${dir:-$MAIN}" &&
+    printf -- '---\nnext: %s\ndir: %s\n' "$next" "$dir" &&
       printf 'branch:%s\nhead:%s\n' "${BRANCH:+ $BRANCH}" "${HEAD_ID:+ $HEAD_ID}" &&
       printf 'saved: %s\n---\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
       printf '%s' "$body"
@@ -279,7 +303,7 @@ cmd_done() {
   load_store
   load_project
   find_thread "$1"
-  case $THREAD in */done/*) die "already finished: $THREAD" ;; esac
+  ! is_finished || die "already finished: $THREAD"
   [ -f "$THREAD" ] || die "no open thread named '$1' in $PROJECT. Run list to see the threads"
 
   outcome=$(cat)
@@ -292,17 +316,20 @@ cmd_done() {
   mkdir -p "$folder" || die "cannot create $folder"
   [ "$(real "$folder")" = "$folder" ] || die "refusing to follow a symlink: $folder"
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  end=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { print NR; exit }' "$THREAD")
   TMP_FILE=$(mktemp "$folder/.tmp.XXXXXX") || die "cannot write in $folder"
-  {
-    if [ -n "$end" ]; then head -n $((end - 1)) "$THREAD" | sed -e '/^closed:/d' -e '/^outcome:/d'; else echo ---; fi &&
-      printf 'closed: %s\noutcome: %s\n' "$now" "$outcome" &&
-      if [ -n "$end" ]; then tail -n +"$end" "$THREAD"; else echo --- && cat "$THREAD"; fi
-  } > "$TMP_FILE" || die "cannot write in $folder"
   claim "$folder" "${now%%T*}-$(basename "$THREAD" .md)"
-  mv -f "$TMP_FILE" "$CLAIMED" || die "cannot write $CLAIMED"
+  # Move the thread away before reading it. If another session saves it from now on, that save is a new open thread.
+  if ! mv -f "$THREAD" "$CLAIMED" 2>/dev/null; then
+    rm -f "$CLAIMED"
+    die "cannot finish $THREAD. Another session may have finished it already"
+  fi
+  end=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { print NR; exit }' "$CLAIMED")
+  {
+    if [ -n "$end" ]; then head -n $((end - 1)) "$CLAIMED" | sed -e '/^closed:/d' -e '/^outcome:/d'; else echo ---; fi &&
+      printf 'closed: %s\noutcome: %s\n' "$now" "$outcome" &&
+      if [ -n "$end" ]; then tail -n +"$end" "$CLAIMED"; else echo --- && cat "$CLAIMED"; fi
+  } > "$TMP_FILE" && mv -f "$TMP_FILE" "$CLAIMED" || die "moved the thread to $CLAIMED, but could not add the outcome"
   TMP_FILE=
-  rm -f "$THREAD" || die "saved $CLAIMED, but cannot remove $THREAD"
   echo "finished $CLAIMED"
   commit_store "finish ${THREAD#"$STORE"/}" && push_store
   return 0
@@ -488,11 +515,12 @@ cmd_show() {
   find_thread "$1"
   [ -f "$THREAD" ] || die "no open thread named '$1' in $PROJECT. Run list to see the threads"
   printf 'file: %s\n' "$THREAD"
-  case $THREAD in
-    */done/*) echo 'flags: finished' ;;
-    *) load_flags "$(field "$THREAD" dir)" "$(field "$THREAD" branch)" "$(field "$THREAD" head)" "$(field "$THREAD" saved)"
-      echo "flags: ${FLAGS:-none}" ;;
-  esac
+  if is_finished; then
+    echo 'flags: finished'
+  else
+    load_flags "$(field "$THREAD" dir)" "$(field "$THREAD" branch)" "$(field "$THREAD" head)" "$(field "$THREAD" saved)"
+    echo "flags: ${FLAGS:-none}"
+  fi
   echo
   cat "$THREAD"
 }
@@ -524,6 +552,15 @@ is_store() {
     other=$(find "$entry" -type f -name '*.md' -exec grep -L '^saved: ' {} +)
     [ -z "$other" ] || return 1
   done
+}
+
+# Whether a URL has a password or a token in it. A user name alone is normal for ssh, but in https it can be a token.
+has_credentials() {
+  local user=${1#*://}
+  user=${user%%/*}
+  case $1 in *://*) ;; *) return 1 ;; esac
+  case $user in *@*) user=${user%@*} ;; *) return 1 ;; esac
+  case $1 in ssh://*) case $user in *:*) return 0 ;; *) return 1 ;; esac ;; esac
 }
 
 setup_status() {
@@ -578,11 +615,11 @@ cmd_setup() {
   fi
   case $storage in git | plain) ;; *) usage ;; esac
   case $remote in
-    '') ;;
+    '' | none) ;;
     -*) usage ;;
-    *://*:*@*) die "the remote's URL holds a password. Use SSH or a credential helper instead" ;;
     *) [ "$storage" = git ] || die "a remote needs --storage git" ;;
   esac
+  ! has_credentials "$remote" || die "the remote's URL holds a password or a token, which git would store in clear text. Use SSH or a credential helper instead"
 
   if [ "$source" != "$target" ]; then
     case $target/ in "$source"/*) die "the new store cannot be inside the old one: $source" ;; esac
@@ -622,7 +659,7 @@ cmd_setup() {
   else
     if [ -e "$STORE/.git" ]; then :
     elif [ -e "$STORE/.git-off" ]; then mv "$STORE/.git-off" "$STORE/.git" || die "cannot turn git on in $STORE"
-    else git init -q "$STORE" 2>/dev/null || die "git init failed in $STORE, so the store is a plain folder"; fi
+    else git init -q --template= "$STORE" 2>/dev/null || die "git init failed in $STORE, so the store is a plain folder"; fi
     set_remote "$remote"
     commit_store "set up the store" && push_store
   fi
