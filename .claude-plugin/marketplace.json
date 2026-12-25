@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agent-handoffs",
+  "description": "One place on your machine for coding agent handoffs.",
+  "owner": { "name": "paulschick" },
+  "plugins": [
+    {
+      "name": "handoff",
+      "description": "Save where a coding agent session stopped, and pick it up in the next one, in any directory.",
+      "source": "./plugins/handoff",
+      "category": "productivity"
+    }
+  ]
+}
