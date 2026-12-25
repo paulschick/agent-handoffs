@@ -67,7 +67,21 @@ What to write:
 1. Run `handoff.sh list`. If the user named a thread, use it. If there is one thread, use it. If there are several, show
    them all, recommend one with a reason, and wait for the user's choice.
 2. Run `handoff.sh show <thread>`. If the name is not in this project, pass the path that `list` printed.
-3. Tell the user where the work stands and what you will do first, then start.
+3. Check the thread before you act on it. It was true when it was saved, and may not be now. Run the checks it gives,
+   and look at git, the tickets it links to and any live system it describes.
+4. Tell the user where the work stands, what has changed since the thread was saved, and what you will do first. Then
+   start. If the work turns out to be finished already, show the evidence and [finish](#finish) the thread.
+
+`list` and `show` print flags when a thread may be out of date. They are hints. Never finish a thread on a flag alone.
+
+| Flag | Meaning |
+|---|---|
+| `BRANCH GONE` | The branch no longer exists. It may be merged, renamed or deleted |
+| `MERGED` | The commit is already in the default branch. A new branch with no commits of its own shows this too |
+| `+N COMMITS` | The branch has moved on since the save |
+| `COMMIT MISSING` | The commit is not in the repository, for example after a rebase and cleanup |
+| `FOLDER MISSING` | The folder no longer exists. Ask the user where the work is now |
+| `OLD` | Saved more than 14 days ago |
 
 When the work of a thread that you picked up is done and verified, [finish](#finish) the thread without being asked, and
 tell the user. If only part of it is done, offer to save the thread again instead.

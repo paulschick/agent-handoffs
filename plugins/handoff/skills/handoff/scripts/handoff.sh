@@ -6,6 +6,10 @@ umask 077
 # A git hook sets these, and they would point every git call here at the wrong repository.
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_NAMESPACE
 
+# In a partial clone, looking up a missing commit would otherwise fetch it from the network.
+export GIT_NO_LAZY_FETCH=1
+
+NOW=$(date -u +%s)
 CONFIG=$HOME/.config/handoff/config
 SEP=$'\037'
 NL=$'\n'
@@ -238,12 +242,49 @@ epoch() {
 }
 
 age() {
-  local s=$(($(date -u +%s) - $(epoch "$1")))
+  local s=$((NOW - $(epoch "$1")))
   if [ -z "$1" ]; then echo "save time unknown"
   elif [ $s -lt 60 ]; then echo "saved just now"
   elif [ $s -lt 3600 ]; then echo "saved $((s / 60))m ago"
   elif [ $s -lt 86400 ]; then echo "saved $((s / 3600))h ago"
   else echo "saved $((s / 86400))d ago"; fi
+}
+
+# Sets DEFAULT to the default branch's ref in <dir>, or to nothing. Keeps the answer for the next thread.
+load_default() {
+  local ref
+  [ "$1" != "${DEFAULT_DIR:-}" ] || return 0
+  DEFAULT_DIR=$1 DEFAULT=
+  for ref in "$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" refs/heads/main refs/heads/master; do
+    if [ -n "$ref" ] && git -C "$1" rev-parse -q --verify "$ref^{commit}" > /dev/null; then DEFAULT=$ref; return; fi
+  done
+}
+
+# load_flags <dir> <branch> <head> <saved>: sets FLAGS to the signs that a thread may be out of date.
+load_flags() {
+  local dir=$1 branch=$2 head=$3 saved=$4 ahead
+  FLAGS=
+  case $head in *[!0-9a-f]*) head='' ;; esac
+  if [ -n "$dir" ] && [ ! -d "$dir" ]; then
+    FLAGS='FOLDER MISSING'
+  elif [ -n "$dir" ] && [ -n "$head" ] && git -C "$dir" rev-parse --git-dir > /dev/null 2>&1; then
+    if ! git -C "$dir" cat-file -e "$head^{commit}" 2> /dev/null; then
+      FLAGS='COMMIT MISSING'
+    elif [ -n "$branch" ]; then
+      load_default "$dir"
+      case $DEFAULT in
+        '' | "refs/heads/$branch" | "refs/remotes/origin/$branch") ;;
+        *) ! git -C "$dir" merge-base --is-ancestor "$head" "$DEFAULT" || FLAGS=MERGED ;;
+      esac
+    fi
+    if [ -n "$branch" ] && ! git -C "$dir" show-ref -q --verify "refs/heads/$branch"; then
+      FLAGS="BRANCH GONE${FLAGS:+, $FLAGS}"
+    elif [ -n "$branch" ] && [ "$FLAGS" != 'COMMIT MISSING' ]; then
+      ahead=$(git -C "$dir" rev-list --count "$head..refs/heads/$branch" --)
+      [ "$ahead" = 0 ] || FLAGS="${FLAGS:+$FLAGS, }+$ahead COMMITS"
+    fi
+  fi
+  if [ -n "$saved" ] && [ $((NOW - $(epoch "$saved"))) -gt $((14 * 86400)) ]; then FLAGS="${FLAGS:+$FLAGS, }OLD"; fi
 }
 
 # Prints saved, file, dir, branch, head and next for each file, newest first.
@@ -289,10 +330,12 @@ adopted_files() {
 }
 
 print_threads() {
-  local saved file _dir _branch _head next name
-  while IFS=$SEP read -r saved file _dir _branch _head next; do
+  local saved file dir branch head next name
+  while IFS=$SEP read -r saved file dir branch head next; do
     name=${file##*/}
-    printf '\n%s (%s)\n  next: %s\n  file: %s\n' "${name%.md}" "$(age "$saved")" "${next:-not recorded}" "$file"
+    load_flags "$dir" "$branch" "$head" "$saved"
+    printf '\n%s (%s)%s\n' "${name%.md}" "$(age "$saved")" "${FLAGS:+ [$FLAGS]}"
+    printf '  next: %s\n  file: %s\n' "${next:-not recorded}" "$file"
   done
 }
 
@@ -333,7 +376,13 @@ cmd_show() {
   load_project
   find_thread "$1"
   [ -f "$THREAD" ] || die "no open thread named '$1' in $PROJECT. Run list to see the threads"
-  printf 'file: %s\n\n' "$THREAD"
+  printf 'file: %s\n' "$THREAD"
+  case $THREAD in
+    */done/*) echo 'flags: finished' ;;
+    *) load_flags "$(field "$THREAD" dir)" "$(field "$THREAD" branch)" "$(field "$THREAD" head)" "$(field "$THREAD" saved)"
+      echo "flags: ${FLAGS:-none}" ;;
+  esac
+  echo
   cat "$THREAD"
 }
 
