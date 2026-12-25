@@ -53,6 +53,9 @@ Every agent on the machine uses the same store, so you can save in one and pick 
 A thread is one line of work, kept as one markdown file. Saving it again replaces the file. When a Claude Code session
 starts, it lists the open threads of the project you are in.
 
+A project is the host and path of the repository's `origin`, so HTTPS and SSH clones of one repository share threads, and
+a repository of the same name on another host does not. An SSH host alias counts as another host.
+
 ## Setup choices
 
 `/handoff setup` runs once per machine and asks two questions. `/handoff` starts it if you have not run it yet.

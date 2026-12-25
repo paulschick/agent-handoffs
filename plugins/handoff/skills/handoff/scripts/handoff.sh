@@ -72,13 +72,15 @@ load_project() {
   case $PROJECT in .git | .git-off | .history) PROJECT=_$PROJECT ;; esac
 }
 
-# The last two parts of the URL. SSH and HTTPS forms of one URL give the same name.
-# The user and password go first, because a password can hold any of the characters that the rest looks for.
+# The host and path of the URL, without scheme, user, password or port, so that SSH and HTTPS forms give the same name.
+# With less than that, an unknown repository could share a name with the user's own and be shown its threads.
+# The password goes first, because it can hold any of the characters that the rest looks for.
 name_from_url() {
   folder_name "$(printf '%s' "$1" | tr '[:cntrl:]' '-' |
-    sed -e 's|^\([^/]*//\)\{0,1\}[^/]*@|\1|' -e 's|[?#].*||' -e 's|:|/|g' -e 's|//*$||' -e 's|\.git$||' |
-    awk -F/ '{ n = 0; for (i = 1; i <= NF; i++) if ($i != "" && $i != "." && $i != "..") p[++n] = $i
-               if (n > 1) print p[n-1] "__" p[n]; else print p[n] }' | lower)"
+    sed -e 's|^\([^/]*//\)\{0,1\}[^/]*@|\1|' -e 's|[?#].*||' -e 's|^\([^/]*//[^/]*\):[0-9]*/|\1/|' -e 's|^[^/]*//||' \
+      -e 's|:|/|g' -e 's|//*$||' -e 's|\.git$||' |
+    awk -F/ '{ for (i = 1; i <= NF; i++) if ($i != "" && $i != "." && $i != "..") name = name (name == "" ? "" : "__") $i
+               print name }' | lower)"
 }
 
 # The path relative to home, or the full path outside it, with / written as __

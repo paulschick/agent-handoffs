@@ -14,13 +14,13 @@ test_no_config_says_to_run_setup() {
 test_save_list_show() {
   shop
   save_ok checkout-form "Fix the coupon rounding." "# Checkout form"
-  eq "$OUT" "saved $STORE/acme__shop/checkout-form.md"
+  eq "$OUT" "saved $STORE/example.com__acme__shop/checkout-form.md"
   ok list
-  has "$OUT" "acme__shop: 1 open thread"
+  has "$OUT" "example.com__acme__shop: 1 open thread"
   has "$OUT" "next: Fix the coupon rounding."
-  has "$OUT" "file: $STORE/acme__shop/checkout-form.md"
+  has "$OUT" "file: $STORE/example.com__acme__shop/checkout-form.md"
   has "$OUT" "saved just now"
-  for t in checkout-form "$STORE/acme__shop/checkout-form.md"; do
+  for t in checkout-form "$STORE/example.com__acme__shop/checkout-form.md"; do
     ok show "$t"
     has "$OUT" "# Checkout form"
     has "$OUT" "dir: $HOME/code/shop"
@@ -32,9 +32,9 @@ test_save_list_show() {
 test_list_empty_and_newest_first() {
   shop
   ok list
-  eq "$OUT" "acme__shop: no open threads"
+  eq "$OUT" "example.com__acme__shop: no open threads"
   save_ok older; save_ok newer
-  sed 's/^saved: .*/saved: 2001-02-03T04:05:06Z/' "$STORE/acme__shop/older.md" > x && mv x "$STORE/acme__shop/older.md"
+  sed 's/^saved: .*/saved: 2001-02-03T04:05:06Z/' "$STORE/example.com__acme__shop/older.md" > x && mv x "$STORE/example.com__acme__shop/older.md"
   ok list
   has "${OUT%%older (*}" "newer (" "newest first"
   has "$OUT" "d ago"
@@ -45,10 +45,10 @@ test_urls_give_one_name() {
   repo r; cd r || exit 1
   git remote add origin x
   for url in https://example.com/Acme/Shop.git https://example.com/acme/shop git@example.com:acme/shop.git \
-    ssh://git@example.com:22/acme/shop.git ssh://git@example.com/acme/shop/ https://u@example.com/group/acme/shop.git; do
+    ssh://git@example.com:22/acme/shop.git ssh://git@example.com/acme/shop/ https://u@EXAMPLE.com:8443/acme/shop.git; do
     git remote set-url origin "$url"
     ok list
-    eq "$OUT" "acme__shop: no open threads" "$url"
+    eq "$OUT" "example.com__acme__shop: no open threads" "$url"
   done
 }
 
@@ -59,25 +59,25 @@ test_body_is_saved_byte_for_byte() {
   printf 'caf\303\251 no newline at end' >> "$TMP/body"
   { printf 'next: Use `x` and $y "now"\n\n'; cat "$TMP/body"; } > "$TMP/in"
   ok save t < "$TMP/in"
-  sed '1,/^saved: /d' "$STORE/acme__shop/t.md" | sed 1d > "$TMP/got"
+  sed '1,/^saved: /d' "$STORE/example.com__acme__shop/t.md" | sed 1d > "$TMP/got"
   cmp "$TMP/body" "$TMP/got" || fail "body changed"
-  has "$(cat "$STORE/acme__shop/t.md")" 'next: Use `x` and $y "now"'
+  has "$(cat "$STORE/example.com__acme__shop/t.md")" 'next: Use `x` and $y "now"'
   { printf 'next: a\n\nbody\n\n\n'; } > "$TMP/in"
   ok save t < "$TMP/in"
-  eq "$(tail -c 7 "$STORE/acme__shop/t.md" | od -An -tx1 | tr -d ' \n')" 626f64790a0a0a "trailing newlines"
+  eq "$(tail -c 7 "$STORE/example.com__acme__shop/t.md" | od -An -tx1 | tr -d ' \n')" 626f64790a0a0a "trailing newlines"
 }
 
 test_save_again_replaces() {
   shop
   save_ok t one "# One"
   # A second link to the old file shows whether the save replaced the file or wrote into it.
-  ln "$STORE/acme__shop/t.md" "$TMP/old"
+  ln "$STORE/example.com__acme__shop/t.md" "$TMP/old"
   save_ok t two "# Two"
   has "$(cat "$TMP/old")" "# One" "old file was written into"
-  hasnt "$(cat "$STORE/acme__shop/t.md")" "# One"
-  save_ok "$STORE/acme__shop/t.md" three "# Three"
-  has "$(cat "$STORE/acme__shop/t.md")" "# Three"
-  eq "$(tree "$STORE/acme__shop")" "./t.md" "no temporary files left"
+  hasnt "$(cat "$STORE/example.com__acme__shop/t.md")" "# One"
+  save_ok "$STORE/example.com__acme__shop/t.md" three "# Three"
+  has "$(cat "$STORE/example.com__acme__shop/t.md")" "# Three"
+  eq "$(tree "$STORE/example.com__acme__shop")" "./t.md" "no temporary files left"
 }
 
 test_rejects_bad_names_and_paths() {
@@ -85,10 +85,10 @@ test_rejects_bad_names_and_paths() {
   save_ok good
   echo x > "$HOME/outside.md"
   mkdir -p "$STORE/.git"; echo x > "$STORE/.git/x.md"
-  ln -s "$HOME/outside.md" "$STORE/acme__shop/link.md"
+  ln -s "$HOME/outside.md" "$STORE/example.com__acme__shop/link.md"
   before=$(tree "$HOME")
   for t in "" ../evil Upper under_score "a b" -x a.md 'a$b' "$HOME/outside.md" "$STORE/../outside.md" \
-    "$STORE/x.md" "$STORE/.git/x.md" "$STORE/acme__shop/none.md" "$STORE/acme__shop/link.md" link /etc/hosts; do
+    "$STORE/x.md" "$STORE/.git/x.md" "$STORE/example.com__acme__shop/none.md" "$STORE/example.com__acme__shop/link.md" link /etc/hosts; do
     bad save "$t" <<< "next: a$NL${NL}b"
     bad show "$t" < /dev/null
     [ -n "$ERR" ] || fail "no message for [$t]"
@@ -131,12 +131,12 @@ test_escapes_do_not_hide_a_secret() {
 }
 
 test_carriage_returns_do_not_hide_a_secret() {
-  shop; save_ok t; before=$(cat "$STORE/acme__shop/t.md")
+  shop; save_ok t; before=$(cat "$STORE/example.com__acme__shop/t.md")
   bad save t <<< "next: use sk-""ant-$(printf '\r')api03-abcdefghij0123456789$NL${NL}b"; has "$ERR" "line: 1"
   bad save t <<< "next: a$NL${NL}100%$(printf '\r')AK""IAABCDEFGHIJKLMNOP"; has "$ERR" "line: 3"
   bad save t <<< "next: a$NL${NL}word$(printf '\r')AK""IAABCDEFGHIJKLMNOP"; has "$ERR" "line: 3"
   bad done t <<< "used sk-""ant-$(printf '\r')api03-abcdefghij0123456789"; has "$ERR" "line: 1"
-  eq "$(cat "$STORE/acme__shop/t.md")" "$before"
+  eq "$(cat "$STORE/example.com__acme__shop/t.md")" "$before"
 }
 
 run_tests

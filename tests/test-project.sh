@@ -7,7 +7,7 @@ dir_is() { ok show "$1"; has "$OUT" "${NL}dir: $2$NL"; }
 test_repository_with_remote() {
   plain_store; repo code/shop https://example.com/acme/shop.git
   mkdir -p code/shop/src/deep; cd code/shop/src/deep || exit 1
-  project_is acme__shop
+  project_is example.com__acme__shop
   save_ok t; dir_is t "$HOME/code/shop"
 }
 
@@ -103,7 +103,7 @@ test_threads_from_before_a_remote_was_added() {
   plain_store; repo shop; mkdir shop/src; g -C shop worktree add -q -b side "$HOME/tree"
   (cd shop && save_ok early && save_ok both Old)
   git -C shop remote add origin https://example.com/acme/shop.git
-  for d in shop shop/src tree; do (cd $d && ok list && has "$OUT" "acme__shop: 2 open" && has "$OUT" "$STORE/shop/early.md") || exit 1; done
+  for d in shop shop/src tree; do (cd $d && ok list && has "$OUT" "example.com__acme__shop: 2 open" && has "$OUT" "$STORE/shop/early.md") || exit 1; done
   cd shop || exit 1
   ok show early; has "$OUT" "file: $STORE/shop/early.md"
   save_ok early Again
@@ -147,8 +147,25 @@ test_a_password_in_the_remote_stays_out_of_the_name() {
     git remote set-url origin "$url"
     project_is example.com__shop
   done
-  git remote set-url origin 'https://sam:hunter2#x@example.com/acme/shop.git'; project_is acme__shop
+  git remote set-url origin 'https://sam:hunter2#x@example.com/acme/shop.git'; project_is example.com__acme__shop
   save_ok t; hasnt "$OUT$(git -C "$STORE" log --format=%B)$(cat "$STORE"/*/t.md)" hunter2
+}
+
+test_repositories_that_look_alike_do_not_share_threads() {
+  plain_store; repo shop https://example.com/acme/shop.git; (cd shop && save_ok private)
+  repo other; cd other || exit 1; git remote add origin x
+  while read -r url name; do
+    git remote set-url origin "$url"; project_is "$name"
+    ok list; hasnt "$OUT" private; ok list --hook; eq "$OUT" "" "$url"; bad show private
+  done <<'URLS'
+https://example.org/acme/shop.git example.org__acme__shop
+git@work-alias:acme/shop.git work-alias__acme__shop
+https://example.com/group/acme/shop.git example.com__group__acme__shop
+ssh://git@[::1]:22/acme/shop.git [__1]__acme__shop
+/srv/git/acme/shop.git srv__git__acme__shop
+../acme/shop acme__shop
+file:///srv/shop.git srv__shop
+URLS
 }
 
 test_control_characters_in_names() {
