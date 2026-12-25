@@ -1,7 +1,7 @@
 ---
 name: handoff
 description: Save where this session stopped, and pick it up in a later session. Use when the user types /handoff, asks to save, write or hand off the session, asks "what's next?" or where the last session stopped, or says that handed-off work is finished.
-argument-hint: "[note] | next [thread] | done [thread] | all"
+argument-hint: "[note] | next [thread] | done [thread] | all | setup"
 ---
 
 # Handoff
@@ -21,8 +21,9 @@ call. The user's permission rule matches the command as written.
 | `/handoff next`, `/handoff next <thread>`, or asks "what's next?" | [Pick up](#pick-up) |
 | `/handoff done` or `/handoff done <thread>` | [Finish](#finish) |
 | `/handoff all` | Run `handoff.sh list --all` and show the user the result, grouped by project |
+| `/handoff setup` | [Set up](#set-up) |
 
-If the script says that it is not set up, tell the user what it printed and stop.
+If the script says that it is not set up, do [Set up](#set-up) first, then go on with what the user asked for.
 
 ## Save
 
@@ -99,6 +100,47 @@ tell the user. If only part of it is done, offer to save the thread again instea
    ```
 
 3. Tell the user the thread name and the outcome. If the thread still lists unfinished items, say so before finishing it.
+
+## Set up
+
+Run `handoff.sh setup` with no options first. It shows the current setup, if there is one. The script cannot ask
+questions, so you ask them and pass on the answers. Never choose for the user.
+
+1. **Where should handoffs live?** `~/.agents/handoffs` (default), `~/.claude/handoffs`, or a folder of their choice.
+2. **How should they be stored?**
+   - Local git (default): every save is a commit.
+   - Plain folder: every save keeps a dated copy of the version before it.
+   - Git with a private remote: every commit is also pushed. The user supplies the URL. Warn them that handoffs can
+     contain private details, so the remote must be private.
+
+Then run the one that fits:
+
+```
+handoff.sh setup --dir ~/.agents/handoffs --storage git
+handoff.sh setup --dir ~/.agents/handoffs --storage plain
+handoff.sh setup --dir ~/.agents/handoffs --storage git --remote git@example.com:sam/handoffs.git
+```
+
+To change an answer later, run it again with the new answer. `--remote none` stops pushing. Without `--remote`, an
+existing remote stays. If the script exits with "nothing changed yet", it lists what it would do. Show that to the user,
+and add `--yes` only after they agree.
+
+### Permission rules
+
+In Claude Code, offer these rules after setup. Without them, saving and listing can ask for permission each time. Show
+them to the user, and say that they let this script run its everyday commands without asking. `setup` is left out on
+purpose, because it can move the store or send it to a remote.
+
+```
+Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh save *)
+Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh list *)
+Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh show *)
+Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh done *)
+```
+
+Only if the user agrees, add them to `permissions.allow` in `~/.claude/settings.json` with your edit tool. Keep
+everything that is already there. If the file already has these rules with another path to `handoff.sh`, a plugin update
+has moved the script: offer to replace the old rules.
 
 ## Keep it private
 

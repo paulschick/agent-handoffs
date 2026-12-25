@@ -29,15 +29,19 @@ usage: handoff.sh save <thread>    standard input: "next: <text>", a blank line,
        handoff.sh list [--all]
        handoff.sh show <thread>
        handoff.sh done <thread>    standard input: the outcome, in one line
+       handoff.sh setup            shows the current setup
+       handoff.sh setup --dir <path> --storage git|plain [--remote <url>|none] [--yes]
 <thread> is a thread name or a path that list printed.
 USAGE
   exit 2
 }
 
+config_dir() { [ ! -f "$CONFIG" ] || sed -n 's/^dir=//p' "$CONFIG" | head -n 1; }
+
 load_store() {
   [ -f "$CONFIG" ] || die "not set up on this machine. Run setup first: /handoff setup"
   local dir
-  dir=$(sed -n 's/^dir=//p' "$CONFIG" | head -n 1)
+  dir=$(config_dir)
   [ -n "$dir" ] || die "no dir= line in $CONFIG. Run setup again: /handoff setup"
   STORE=$(real "$dir") || die "the store folder $dir does not exist. Restore it, or run setup again: /handoff setup"
 }
@@ -169,6 +173,18 @@ store_git() {
     -c core.excludesFile=/dev/null -c core.autocrlf=false -c commit.gpgSign=false "$@" < /dev/null)
 }
 
+# For commands that reach the remote. An agent cannot answer a prompt, and must not wait long for a dead network.
+store_git_remote() {
+  local ssh=${GIT_SSH_COMMAND:-$(store_git config core.sshCommand || echo ssh)}
+  GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=10" \
+    store_git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" 2>&1
+}
+
+remote_name() { store_git remote | grep -x origin || store_git remote | head -n 1; }
+
+# The first line of an error, without any password that a URL in it holds
+first_line() { printf '%s\n' "$1" | head -n 1 | sed 's|://[^/@ ]*@|://|g'; }
+
 try_commit() {
   local message=$1
   store_git add -A -- . ':(exclude,glob)**/.tmp.*' ':(exclude,glob)**/.DS_Store' || return 1
@@ -188,7 +204,21 @@ commit_store() {
     tries=$((tries + 1))
     # Another session may be committing at this moment.
     case $error in *[Ll]ock*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
-    warn "the store commit failed, and the next save will retry it: $(printf '%s' "$error" | head -n 1)"
+    warn "the store commit failed, and the next save will retry it: $(first_line "$error")"
+    return 1
+  done
+}
+
+# Pushes every commit the remote does not have, so it also sends what an earlier failed push missed.
+push_store() {
+  local remote error tries=0
+  store_has_git || return 0
+  remote=$(remote_name)
+  [ -n "$remote" ] && store_git rev-parse -q --verify HEAD > /dev/null || return 0
+  until error=$(store_git_remote push -q "$remote" HEAD); do
+    tries=$((tries + 1))
+    case $error in *[Ll]ock* | *'incorrect old value'*) [ $tries -lt 10 ] && sleep 0.2 && continue ;; esac
+    warn "the push to the store's remote failed, and the next save will retry it: $(first_line "$error")"
     return 1
   done
 }
@@ -240,7 +270,8 @@ cmd_save() {
   mv -f "$TMP_FILE" "$THREAD" || die "cannot write $THREAD"
   TMP_FILE=
   echo "saved $THREAD"
-  commit_store "save ${THREAD#"$STORE"/}" || true
+  commit_store "save ${THREAD#"$STORE"/}" && push_store
+  return 0
 }
 
 cmd_done() {
@@ -274,7 +305,8 @@ cmd_done() {
   TMP_FILE=
   rm -f "$THREAD" || die "saved $CLAIMED, but cannot remove $THREAD"
   echo "finished $CLAIMED"
-  commit_store "finish ${THREAD#"$STORE"/}" || true
+  commit_store "finish ${THREAD#"$STORE"/}" && push_store
+  return 0
 }
 
 # epoch <UTC time>: seconds, worked out here because BSD and GNU date read times in different ways.
@@ -434,6 +466,154 @@ cmd_show() {
   cat "$THREAD"
 }
 
+# The real path that <path> has, or will have once it is created
+resolve() {
+  local path=$1 rest=
+  while [ ! -d "$path" ]; do
+    rest=/${path##*/}$rest
+    path=${path%/*}
+    path=${path:-/}
+  done
+  path=$(real "$path")
+  printf '%s\n' "${path%/}$rest"
+}
+
+# Whether <dir> has nothing in it, apart from the file that Finder leaves behind
+is_empty() { [ -z "$(find "$1" -mindepth 1 -maxdepth 1 ! -name .DS_Store 2>/dev/null | head -n 1)" ]; }
+
+# Whether everything in <dir> could have been put there by this script
+is_store() {
+  local entry other
+  for entry in "$1"/* "$1"/.*; do
+    case ${entry##*/} in . | .. | .git | .git-off | .history | .gitignore | .gitattributes | .DS_Store) continue ;; esac
+    [ -e "$entry" ] || continue
+    [ -d "$entry" ] && [ ! -L "$entry" ] || return 1
+    other=$(find "$entry" -mindepth 1 ! -name .DS_Store ! -name '.tmp.*' ! -path "$entry/done" ! -name '*.md')
+    [ -z "$other" ] || return 1
+    other=$(find "$entry" -type f -name '*.md' -exec grep -L '^saved: ' {} +)
+    [ -z "$other" ] || return 1
+  done
+}
+
+setup_status() {
+  local dir url='' storage='plain folder, with dated copies in .history' n=0 project file
+  dir=$(config_dir)
+  if [ -z "$dir" ]; then
+    echo "not set up"
+    if git --version > /dev/null 2>&1; then echo "git: installed"; else echo "git: not installed"; fi
+    return
+  fi
+  load_store
+  if store_has_git; then
+    storage='local git'
+    [ -z "$(remote_name)" ] || url=$(store_git config "remote.$(remote_name).url")
+    [ -z "$url" ] || storage="git, pushed to $(first_line "$url")"
+  fi
+  while IFS= read -r project; do
+    while IFS= read -r file; do [ -z "$file" ] || n=$((n + 1)); done < <(open_files "$project")
+  done < <(project_dirs)
+  printf 'store: %s\nstorage: %s\n%s in the store\n' "$dir" "$storage" "$(count $n)"
+}
+
+cmd_setup() {
+  [ $# -gt 0 ] || { setup_status; return; }
+  local dir='' storage='' remote='' yes='' old='' target source asks='' outer
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) yes=1; shift; continue ;;
+      --dir | --storage | --remote) [ $# -ge 2 ] && [ -n "$2" ] || usage ;;
+      *) usage ;;
+    esac
+    case $1 in --dir) dir=$2 ;; --storage) storage=$2 ;; *) remote=$2 ;; esac
+    shift 2
+  done
+
+  old=$(config_dir)
+  if [ -n "$old" ] && [ ! -d "$old" ]; then warn "the old store $old no longer exists"; old=; fi
+  dir=${dir:-$old}
+  [ -n "$dir" ] || die "give a folder for the store: --dir <path>"
+  # shellcheck disable=SC2088
+  case $dir in '~') dir=$HOME ;; '~/'*) dir=$HOME/${dir#'~/'} ;; esac
+  case $dir/ in *"$NL"* | */../* | */./*) die "write the store's path without . or .. parts: $dir" ;; /*) ;; *) die "the store's path must be absolute: $dir" ;; esac
+  while [ "$dir" != "${dir%/}" ]; do dir=${dir%/}; done
+  target=$(resolve "${dir:-/}")
+  case $(real "$HOME")/ in "$target"/*) die "the store needs a folder of its own, not $target" ;; esac
+
+  source=$target
+  [ -z "$old" ] || source=$(real "$old")
+  if [ -z "$storage" ]; then
+    [ -n "$old" ] || die "say how to store handoffs: --storage git or --storage plain"
+    if [ -e "$source/.git" ]; then storage=git; else storage=plain; fi
+  fi
+  case $storage in git | plain) ;; *) usage ;; esac
+  case $remote in
+    '') ;;
+    -*) usage ;;
+    *://*:*@*) die "the remote's URL holds a password. Use SSH or a credential helper instead" ;;
+    *) [ "$storage" = git ] || die "a remote needs --storage git" ;;
+  esac
+
+  if [ "$source" != "$target" ]; then
+    case $target/ in "$source"/*) die "the new store cannot be inside the old one: $source" ;; esac
+    case $source/ in "$target"/*) die "the old store is inside that folder: $source" ;; esac
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      [ -d "$target" ] && is_empty "$target" || die "nothing changed. $target already has files in it"
+    fi
+    asks="move the store from $source to $target$NL"
+  elif [ -z "$old" ] && [ -d "$target" ]; then
+    is_store "$target" || die "nothing changed. $target already has other files in it. Choose an empty or a new folder"
+  fi
+  if [ "$storage" = plain ] && [ -e "$source/.git" ]; then
+    [ ! -e "$source/.git-off" ] || die "nothing changed. $source has both .git and .git-off. Move one of them away first"
+    asks="${asks}turn git off, and keep its history in .git-off$NL"
+  fi
+  if [ -n "$asks" ] && [ -z "$yes" ]; then
+    printf 'nothing changed yet. With --yes, this will:\n%s' "$asks"
+    exit 3
+  fi
+
+  if [ "$source" != "$target" ]; then
+    mkdir -p "${target%/*}" || die "cannot create ${target%/*}"
+    if [ -d "$target" ]; then rm -f "$target/.DS_Store"; rmdir "$target" || die "cannot replace $target"; fi
+    mv "$source" "$target" || die "could not move the store. It is still in use at $source"
+    # The old path may have been a symlink to the folder that just moved.
+    [ ! -L "$old" ] || rm -f "$old"
+  else
+    mkdir -p "$target" || die "cannot create $target"
+  fi
+  mkdir -p "${CONFIG%/*}" && printf 'dir=%s\n' "$dir" > "$CONFIG" || die "cannot write $CONFIG"
+  load_store
+
+  if [ "$storage" = plain ]; then
+    [ ! -e "$STORE/.git" ] || mv "$STORE/.git" "$STORE/.git-off" || die "cannot turn git off in $STORE"
+  elif ! git --version > /dev/null 2>&1; then
+    warn "git is not installed, so the store is a plain folder"
+  else
+    if [ -e "$STORE/.git" ]; then :
+    elif [ -e "$STORE/.git-off" ]; then mv "$STORE/.git-off" "$STORE/.git" || die "cannot turn git on in $STORE"
+    else git init -q "$STORE" 2>/dev/null || die "git init failed in $STORE, so the store is a plain folder"; fi
+    set_remote "$remote"
+    commit_store "set up the store" && push_store
+  fi
+  outer=$(git -C "$STORE/.." rev-parse --show-toplevel 2>/dev/null)
+  [ -z "$outer" ] || warn "the store is inside the repository $outer. Keep it out of that repository's commits"
+  setup_status
+}
+
+# set_remote <url>, or none to stop pushing. Without a URL the remote stays as it is.
+set_remote() {
+  local error
+  case $1 in
+    '') return ;;
+    none) while [ -n "$(remote_name)" ]; do store_git remote remove "$(remote_name)" || return; done; return ;;
+  esac
+  store_git remote add origin "$1" 2>/dev/null || store_git remote set-url origin "$1" || die "git rejected the remote"
+  # A new store has nothing to push yet, so a wrong address would otherwise stay hidden until the first save.
+  if ! store_git rev-parse -q --verify HEAD > /dev/null; then
+    error=$(store_git_remote ls-remote origin) || warn "cannot reach the remote: $(first_line "$error")"
+  fi
+}
+
 command=${1:-}
 [ $# -eq 0 ] || shift
 case $command in
@@ -441,5 +621,6 @@ case $command in
   list) cmd_list "$@" ;;
   show) cmd_show "$@" ;;
   done) cmd_done "$@" ;;
+  setup) cmd_setup "$@" ;;
   *) usage ;;
 esac
