@@ -142,6 +142,24 @@ Only if the user agrees, add them to `permissions.allow` in `~/.claude/settings.
 everything that is already there. If the file already has these rules with another path to `handoff.sh`, a plugin update
 has moved the script: offer to replace the old rules.
 
+### Show threads at session start
+
+A plugin install already does this, so skip this step if the next line shows a real path instead of a variable name:
+plugin folder `${CLAUDE_PLUGIN_ROOT}`.
+
+Otherwise offer this hook. It lists the project's open threads when a Claude Code session starts. Show it to the user,
+and only if they agree, add it to `hooks` in `~/.claude/settings.json` with your edit tool. Keep the hooks that are
+already there. If `SessionStart` exists, append to its list.
+
+```json
+"SessionStart": [
+  {
+    "matcher": "startup|clear",
+    "hooks": [{ "type": "command", "command": "\"${CLAUDE_SKILL_DIR}/scripts/handoff.sh\" list --hook", "timeout": 10 }]
+  }
+]
+```
+
 ## Keep it private
 
 Never put handoff text or store paths in commits, pull requests or tracked files.

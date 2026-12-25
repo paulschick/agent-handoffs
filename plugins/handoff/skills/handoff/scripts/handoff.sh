@@ -26,7 +26,7 @@ lower() { tr '[:upper:]' '[:lower:]'; }
 usage() {
   cat >&2 <<'USAGE'
 usage: handoff.sh save <thread>    standard input: "next: <text>", a blank line, then the body
-       handoff.sh list [--all]
+       handoff.sh list [--all | --hook]
        handoff.sh show <thread>
        handoff.sh done <thread>    standard input: the outcome, in one line
        handoff.sh setup            shows the current setup
@@ -192,8 +192,7 @@ try_commit() {
   set --
   [ -n "$(store_git config user.name)" ] || set -- "$@" -c user.name=handoff
   [ -n "$(store_git config user.email)" ] || set -- "$@" -c user.email=handoff@localhost
-  # When another session commits these files first, there is nothing left to commit, and that is fine.
-  store_git "$@" commit -q -m "$message" || store_git diff --cached --quiet
+  store_git "$@" commit -q -m "$message"
 }
 
 # Commits everything in the store, so it also picks up what an earlier failed commit missed.
@@ -202,8 +201,8 @@ commit_store() {
   store_has_git || return 0
   until error=$(try_commit "$1" 2>&1); do
     tries=$((tries + 1))
-    # Another session may be committing at this moment.
-    case $error in *[Ll]ock*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
+    # Another session may be committing at this moment, or may just have committed these files ("On branch ...").
+    case $error in *[Ll]ock* | 'On branch '* | 'HEAD detached '*) [ $tries -lt 40 ] && sleep 0.1 && continue ;; esac
     warn "the store commit failed, and the next save will retry it: $(first_line "$error")"
     return 1
   done
@@ -374,7 +373,7 @@ read_threads() {
     function flush() { if (file != "") print f["saved"] s file s f["dir"] s f["branch"] s f["head"] s f["next"] }
     FNR == 1 { flush(); split("", f); file = FILENAME; head = ($0 == "---"); next }
     head && $0 == "---" { head = 0 }
-    head && (i = index($0, ":")) { v = substr($0, i + 1); sub(/^ /, "", v); f[substr($0, 1, i - 1)] = v }
+    head && (i = index($0, ":")) { v = substr($0, i + 1); sub(/^ /, "", v); gsub(/[[:cntrl:]]/, " ", v); f[substr($0, 1, i - 1)] = v }
     END { flush() }' "$@" | sort -r
 }
 
@@ -435,12 +434,44 @@ list_all() {
   [ -n "$any" ] || echo "no open threads in any project"
 }
 
+# clip <text>: at most 200 bytes, without cutting a UTF-8 character in half
+clip() {
+  local text=$1
+  if [ ${#text} -gt 200 ]; then
+    text=${text:0:197}
+    while case $text in *[$'\200'-$'\277']) true ;; *) false ;; esac; do text=${text%?}; done
+    case $text in *[$'\300'-$'\377']) text=${text%?} ;; esac
+    text=$text...
+  fi
+  printf '%s' "$text"
+}
+
+# For a session start hook. Its output goes into the session, so it stays short.
+list_hook() {
+  local file saved dir branch head next name
+  cd "${CLAUDE_PROJECT_DIR:-.}" && load_store && load_project
+  while IFS= read -r file; do set -- "$@" "$file"; done < <(open_files "$STORE/$PROJECT"; adopted_files)
+  [ $# -gt 0 ] || return 0
+  echo "$PROJECT has $(count $#) saved by the handoff skill. Tell the user. Start one only if they ask."
+  while IFS=$SEP read -r saved file dir branch head next; do
+    name=${file##*/}
+    load_flags "$dir" "$branch" "$head" "$saved"
+    echo "- ${name%.md} ($(age "$saved"))${FLAGS:+ [$FLAGS]}: $(clip "${next:-not recorded}")"
+  done < <(read_threads "$@" | head -n 10)
+  [ $# -le 10 ] || echo "$(($# - 10)) more"
+}
+
 cmd_list() {
   local file
+  # A failing hook would show an error at the start of every session.
+  if [ "$*" = --hook ]; then (shift; list_hook) 2>/dev/null; exit 0; fi
   load_store
   case $# in
     0) ;;
-    1) [ "$1" = --all ] || usage; list_all; return ;;
+    1)
+      case $1 in --all) list_all ;; *) usage ;; esac
+      return
+      ;;
     *) usage ;;
   esac
   load_project
