@@ -1,0 +1,71 @@
+---
+name: handoff
+description: Save where this session stopped, and pick it up in a later session. Use when the user types /handoff, asks to save, write or hand off the session, or asks "what's next?" or where the last session stopped.
+argument-hint: "[note] | next [thread]"
+---
+
+# Handoff
+
+A **thread** is one line of work, kept as one markdown file in a store that every agent on this machine shares. A
+script reads and writes the store. You write the text.
+
+The script is `${CLAUDE_SKILL_DIR}/scripts/handoff.sh`. If that is not a full path, use the full path of
+`scripts/handoff.sh` in the folder that holds this file. Below, `handoff.sh` stands for that path.
+
+Write the path out in full at the start of the command, with no variable, no `cd` and no other command in the same
+call. The user's permission rule matches the command as written.
+
+| The user types | Do this |
+|---|---|
+| `/handoff` or `/handoff <note>` | [Save](#save) |
+| `/handoff next`, `/handoff next <thread>`, or asks "what's next?" | [Pick up](#pick-up) |
+
+If the script says that it is not set up, tell the user what it printed and stop.
+
+## Save
+
+Never save a handoff unasked. When work is left unfinished at the end of a session, offer to save one.
+
+1. Run `handoff.sh list`.
+2. Choose the thread. If this session continued a listed thread, use that thread again: run `handoff.sh show <thread>`
+   and carry over every item that is still unfinished. Otherwise make a new name from the work, such as
+   `checkout-form`, in lowercase letters, digits and hyphens.
+3. Save it, with the text in a quoted heredoc:
+
+   ```
+   handoff.sh save checkout-form <<'HANDOFF'
+   next: Fix the coupon rounding, then ask for review.
+
+   # Checkout form
+
+   ## State, and how to check it
+   - The form is built. The coupon case fails. Check: `npm test -- coupon`
+
+   ## Next steps
+   ## Needs approval
+   ## Open questions
+   ## Read first
+   HANDOFF
+   ```
+
+4. Tell the user the thread name and its `next` line.
+
+What to write:
+
+- `next:` is one line: the first thing the next session should do.
+- A `<note>` from the user says what the next session should focus on. Let it guide the text. Do not pass it to the
+  script.
+- Write for an agent that knows nothing about this session. Give each claim a command or a file that checks it.
+- Leave out sections that would be empty. Paths start at the main checkout.
+- Link to tickets, specs and pull requests. Do not copy them.
+- No temporary paths and no secrets. If the script rejects a line as a secret, remove the secret. Do not disguise it.
+
+## Pick up
+
+1. Run `handoff.sh list`. If the user named a thread, use it. If there is one thread, use it.
+2. Run `handoff.sh show <thread>`. If the name is not in this project, pass the path that `list` printed.
+3. Tell the user where the work stands and what you will do first, then start.
+
+## Keep it private
+
+Never put handoff text or store paths in commits, pull requests or tracked files.
