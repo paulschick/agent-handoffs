@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>agent-handoffs social preview</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 640px; position: relative; overflow: hidden; background: #ffc526; color: #14213d;
+    font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif; }
+  .last { position: absolute; inset: 0 640px 0 0; background: #14213d; }
+  .name, .kind { position: absolute; top: 52px; font-size: 30px; font-weight: 600; }
+  .name { left: 64px; color: #fff; }
+  .kind { right: 64px; }
+  h1 { position: absolute; top: 128px; left: 0; width: 1280px; font-size: 92px; line-height: 1; font-weight: 800;
+    letter-spacing: -0.01em; }
+  h1 span { position: absolute; top: 0; width: 576px; }
+  h1 .a { left: 64px; color: #fff; }
+  h1 .b { left: 688px; }
+  .thread { position: absolute; left: 190px; top: 382px; width: 900px; padding: 34px 44px 38px; background: #fff;
+    border-radius: 14px; box-shadow: 0 18px 40px rgba(10, 16, 32, 0.28);
+    font-family: Menlo, Consolas, monospace; }
+  .file { font-size: 24px; color: #5b6478; }
+  .next { margin-top: 16px; font-size: 34px; line-height: 1.35; font-weight: 700; }
+  .next b { color: #b4430a; }
+</style>
+<body>
+  <div class="last"></div>
+  <div class="name">agent-handoffs</div>
+  <div class="kind">Claude Code plugin</div>
+  <h1><span class="a">Stop in one session.</span> <span class="b">Pick it up in the next.</span></h1>
+  <div class="thread">
+    <div class="file">checkout-form.md</div>
+    <div class="next"><b>next:</b> Fix the coupon rounding,<br>then ask for review.</div>
+  </div>
+</body>
+</html>
