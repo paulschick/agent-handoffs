@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Saves and lists handoff threads. Must run on bash 3.2 with either BSD or GNU tools.
+# Saves, lists and finishes handoff threads. Must run on bash 3.2 with either BSD or GNU tools.
 set -u
 export LC_ALL=C
 umask 077
@@ -20,8 +20,9 @@ lower() { tr '[:upper:]' '[:lower:]'; }
 usage() {
   cat >&2 <<'USAGE'
 usage: handoff.sh save <thread>    standard input: "next: <text>", a blank line, then the body
-       handoff.sh list
+       handoff.sh list [--all]
        handoff.sh show <thread>
+       handoff.sh done <thread>    standard input: the outcome, in one line
 <thread> is a thread name or a path that list printed.
 USAGE
   exit 2
@@ -180,6 +181,50 @@ cmd_save() {
   echo "saved $THREAD"
 }
 
+# claim <folder> <name>: creates an empty <name>.md, or <name>-2.md and so on, and sets CLAIMED to it.
+claim() {
+  local n=1 file=$1/$2.md
+  # With noclobber the shell creates the file only if nothing has that name, even when two sessions try at once.
+  until (set -C; : > "$file") 2>/dev/null; do
+    [ -e "$file" ] || [ -L "$file" ] || die "cannot write in $1"
+    n=$((n + 1)) file=$1/$2-$n.md
+  done
+  CLAIMED=$file
+}
+
+cmd_done() {
+  [ $# -eq 1 ] || usage
+  local outcome lines folder now end
+  load_store
+  load_project
+  find_thread "$1"
+  case $THREAD in */done/*) die "already finished: $THREAD" ;; esac
+  [ -f "$THREAD" ] || die "no open thread named '$1' in $PROJECT. Run list to see the threads"
+
+  outcome=$(cat)
+  lines=$(printf '%s\n' "$outcome" | secret_lines)
+  [ -z "$lines" ] || die "not finished. The outcome looks like it holds a secret on line: $lines"
+  outcome=$(trim "$(printf '%s' "$outcome" | tr '\n' ' ')")
+  [ -n "$outcome" ] || die "not finished. Give the outcome in one line on standard input"
+
+  folder=${THREAD%/*}/done
+  mkdir -p "$folder" || die "cannot create $folder"
+  [ "$(real "$folder")" = "$folder" ] || die "refusing to follow a symlink: $folder"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  end=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { print NR; exit }' "$THREAD")
+  TMP_FILE=$(mktemp "$folder/.tmp.XXXXXX") || die "cannot write in $folder"
+  {
+    if [ -n "$end" ]; then head -n $((end - 1)) "$THREAD" | sed -e '/^closed:/d' -e '/^outcome:/d'; else echo ---; fi &&
+      printf 'closed: %s\noutcome: %s\n' "$now" "$outcome" &&
+      if [ -n "$end" ]; then tail -n +"$end" "$THREAD"; else echo --- && cat "$THREAD"; fi
+  } > "$TMP_FILE" || die "cannot write in $folder"
+  claim "$folder" "${now%%T*}-$(basename "$THREAD" .md)"
+  mv -f "$TMP_FILE" "$CLAIMED" || die "cannot write $CLAIMED"
+  TMP_FILE=
+  rm -f "$THREAD" || die "saved $CLAIMED, but cannot remove $THREAD"
+  echo "finished $CLAIMED"
+}
+
 # epoch <UTC time>: seconds, worked out here because BSD and GNU date read times in different ways.
 epoch() {
   case $1 in
@@ -253,10 +298,28 @@ print_threads() {
 
 count() { if [ "$1" -eq 1 ]; then echo "1 open thread"; else echo "$1 open threads"; fi; }
 
+list_all() {
+  local dir file any=
+  while IFS= read -r dir; do
+    set --
+    while IFS= read -r file; do set -- "$@" "$file"; done < <(open_files "$dir")
+    [ $# -gt 0 ] || continue
+    [ -z "$any" ] || echo
+    any=1
+    echo "${dir##*/}: $(count $#)"
+    read_threads "$@" | print_threads
+  done < <(project_dirs)
+  [ -n "$any" ] || echo "no open threads in any project"
+}
+
 cmd_list() {
-  [ $# -eq 0 ] || usage
   local file
   load_store
+  case $# in
+    0) ;;
+    1) [ "$1" = --all ] || usage; list_all; return ;;
+    *) usage ;;
+  esac
   load_project
   while IFS= read -r file; do set -- "$@" "$file"; done < <(open_files "$STORE/$PROJECT"; adopted_files)
   if [ $# -eq 0 ]; then echo "$PROJECT: no open threads"; return; fi
@@ -280,5 +343,6 @@ case $command in
   save) cmd_save "$@" ;;
   list) cmd_list "$@" ;;
   show) cmd_show "$@" ;;
+  done) cmd_done "$@" ;;
   *) usage ;;
 esac

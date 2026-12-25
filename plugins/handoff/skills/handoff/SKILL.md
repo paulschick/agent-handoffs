@@ -1,7 +1,7 @@
 ---
 name: handoff
-description: Save where this session stopped, and pick it up in a later session. Use when the user types /handoff, asks to save, write or hand off the session, or asks "what's next?" or where the last session stopped.
-argument-hint: "[note] | next [thread]"
+description: Save where this session stopped, and pick it up in a later session. Use when the user types /handoff, asks to save, write or hand off the session, asks "what's next?" or where the last session stopped, or says that handed-off work is finished.
+argument-hint: "[note] | next [thread] | done [thread] | all"
 ---
 
 # Handoff
@@ -19,6 +19,8 @@ call. The user's permission rule matches the command as written.
 |---|---|
 | `/handoff` or `/handoff <note>` | [Save](#save) |
 | `/handoff next`, `/handoff next <thread>`, or asks "what's next?" | [Pick up](#pick-up) |
+| `/handoff done` or `/handoff done <thread>` | [Finish](#finish) |
+| `/handoff all` | Run `handoff.sh list --all` and show the user the result, grouped by project |
 
 If the script says that it is not set up, tell the user what it printed and stop.
 
@@ -62,9 +64,27 @@ What to write:
 
 ## Pick up
 
-1. Run `handoff.sh list`. If the user named a thread, use it. If there is one thread, use it.
+1. Run `handoff.sh list`. If the user named a thread, use it. If there is one thread, use it. If there are several, show
+   them all, recommend one with a reason, and wait for the user's choice.
 2. Run `handoff.sh show <thread>`. If the name is not in this project, pass the path that `list` printed.
 3. Tell the user where the work stands and what you will do first, then start.
+
+When the work of a thread that you picked up is done and verified, [finish](#finish) the thread without being asked, and
+tell the user. If only part of it is done, offer to save the thread again instead.
+
+## Finish
+
+1. Find the thread: the one the user named, or else the one this session picked up or saved. If neither is clear, run
+   `handoff.sh list` and ask.
+2. Finish it, with a one-line outcome in a quoted heredoc:
+
+   ```
+   handoff.sh done checkout-form <<'HANDOFF'
+   Shipped in pull request 12. The coupon tests pass.
+   HANDOFF
+   ```
+
+3. Tell the user the thread name and the outcome. If the thread still lists unfinished items, say so before finishing it.
 
 ## Keep it private
 
