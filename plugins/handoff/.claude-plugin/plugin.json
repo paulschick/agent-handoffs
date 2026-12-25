@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Save where a coding agent session stopped, and pick it up in the next one, in any directory.",
   "author": { "name": "paulschick" },
   "homepage": "https://github.com/paulschick/agent-handoffs",
