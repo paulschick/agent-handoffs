@@ -8,6 +8,7 @@ unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRE
 
 CONFIG=$HOME/.config/handoff/config
 SEP=$'\037'
+NL=$'\n'
 TMP_FILE=
 trap '[ -z "$TMP_FILE" ] || rm -f "$TMP_FILE"' EXIT
 trap 'exit 130' INT TERM
@@ -34,16 +35,30 @@ load_store() {
   STORE=$(real "$dir") || die "the store folder $dir does not exist. Restore it, or run setup again: /handoff setup"
 }
 
+# The main checkout of the repository around the current directory. Fails outside git, or without git installed.
+main_checkout() {
+  local dir top
+  dir=$(git rev-parse --git-dir 2>/dev/null) || return 1
+  if [ "$(real "$dir")" = "$(real "$(git rev-parse --git-common-dir)")" ]; then
+    top=$(git rev-parse --show-toplevel 2>/dev/null)
+  fi
+  # In a linked worktree the first entry of this list is the main one, or the bare repository.
+  [ -n "${top:-}" ] || top=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  real "$top" || echo "$top"
+}
+
 # Sets MAIN (main checkout, or the current directory without git), BRANCH, HEAD_ID and PROJECT.
 load_project() {
-  local url
-  HERE=$(pwd -P)
-  MAIN=$HERE BRANCH='' HEAD_ID=''
-  url=$(git config --get remote.origin.url 2>/dev/null) || die "this directory has no origin remote"
-  MAIN=$(git rev-parse --show-toplevel 2>/dev/null)
-  BRANCH=$(git symbolic-ref --short -q HEAD)
-  HEAD_ID=$(git rev-parse --short --verify -q HEAD)
-  PROJECT=$(name_from_url "$url")
+  BRANCH='' HEAD_ID='' PROJECT=''
+  if MAIN=$(main_checkout); then
+    BRANCH=$(git symbolic-ref --short -q HEAD)
+    HEAD_ID=$(git rev-parse --short --verify -q HEAD)
+    PROJECT=$(name_from_url "$(git config --get remote.origin.url)")
+  else
+    MAIN=$(real .) || die "the current directory no longer exists"
+  fi
+  [ -n "$PROJECT" ] || PROJECT=$(name_from_path "$MAIN")
+  case $PROJECT in .git | .git-off | .history) PROJECT=_$PROJECT ;; esac
 }
 
 # The last two parts of the URL. SSH and HTTPS forms of one URL give the same name.
@@ -51,6 +66,22 @@ name_from_url() {
   printf '%s\n' "$1" | sed -e 's|[?#].*||' -e 's|:|/|g' -e 's|//*$||' -e 's|\.git$||' |
     awk -F/ '{ n = 0; for (i = 1; i <= NF; i++) if ($i != "" && $i != "." && $i != "..") p[++n] = $i
                if (n > 1) print p[n-1] "__" p[n]; else print p[n] }' | lower
+}
+
+# The path relative to home, or the full path outside it, with / written as __
+name_from_path() {
+  local home path=$1 name
+  home=$(real "$HOME")
+  case $path in
+    "$home") path=_home ;;
+    / | //) path=_root ;;
+    "$home"/*) path=${path#"$home"/} ;;
+    *) path=${path#/} ;;
+  esac
+  name=$(printf '%s' "$path" | tr '\n' '-' | sed 's|/|__|g' | lower)
+  # File systems limit a name to 255 bytes.
+  [ ${#name} -le 200 ] || name=${name:0:180}-$(printf '%s' "$path" | cksum | cut -d' ' -f1)
+  printf '%s\n' "$name"
 }
 
 valid_name() {
@@ -68,7 +99,7 @@ find_thread() {
       project=${parent#"$STORE"/}
       project=${project%/done}
       case $parent/ in "$STORE"/?*) ;; *) die "outside the store $STORE: $arg" ;; esac
-      case $project in */* | .git | .git-off | .history | done) die "not a thread: $arg" ;; esac
+      case $project in */* | .git | .git-off | .history) die "not a thread: $arg" ;; esac
       valid_name "${base%.md}" && [ "$base" != "${base%.md}" ] || die "not a thread: $arg"
       THREAD=$parent/$base
       [ -f "$THREAD" ] || die "no such thread: $arg"
@@ -76,9 +107,21 @@ find_thread() {
     *)
       valid_name "$arg" || die "bad thread name '$arg': use lowercase letters, digits and hyphens, at most 100"
       THREAD=$STORE/$PROJECT/$arg.md
+      [ -e "$THREAD" ] || find_adopted "$arg"
       ;;
   esac
   [ ! -L "$THREAD" ] || die "refusing to follow a symlink: $THREAD"
+}
+
+# A thread of this name in another project folder, saved from this same directory
+find_adopted() {
+  local file found=
+  while IFS= read -r file; do
+    [ "${file##*/}" = "$1.md" ] || continue
+    [ -z "$found" ] || die "more than one thread is named $1. Pass a path:$NL  $found$NL  $file"
+    found=$file
+  done < <(adopted_files)
+  [ -z "$found" ] || THREAD=$found
 }
 
 # field <file> <name>: one value from the thread's front matter
@@ -169,6 +212,37 @@ read_threads() {
     END { flush() }' "$@" | sort -r
 }
 
+open_files() {
+  local file
+  for file in "$1"/*.md; do
+    if [ -f "$file" ] && [ ! -L "$file" ]; then printf '%s\n' "$file"; fi
+  done
+}
+
+# Every folder in the store that holds a project. Names can start with a dot, as in .config__app.
+project_dirs() {
+  local dir
+  for dir in "$STORE"/* "$STORE"/.*; do
+    case ${dir##*/} in . | .. | .git | .git-off | .history) continue ;; esac
+    if [ -d "$dir" ] && [ ! -L "$dir" ]; then printf '%s\n' "$dir"; fi
+  done
+}
+
+# Open threads in other project folders whose dir is MAIN, such as those saved before a remote was added
+adopted_files() {
+  local project file dir last='' last_real=''
+  project_dirs | while IFS= read -r project; do
+    [ "$project" = "$STORE/$PROJECT" ] || open_files "$project"
+  done | tr '\n' '\0' | xargs -0 awk -v s="$SEP" '
+    FNR == 1 { head = ($0 == "---"); next }
+    head && $0 == "---" { head = 0 }
+    head && index($0, "dir: ") == 1 { print substr($0, 6) s FILENAME; head = 0 }' /dev/null | sort |
+    while IFS=$SEP read -r dir file; do
+      if [ "$dir" != "$last" ]; then last=$dir last_real=$(real "$dir"); fi
+      if [ "$dir" = "$MAIN" ] || [ "$last_real" = "$MAIN" ]; then printf '%s\n' "$file"; fi
+    done
+}
+
 print_threads() {
   local saved file _dir _branch _head next name
   while IFS=$SEP read -r saved file _dir _branch _head next; do
@@ -181,13 +255,10 @@ count() { if [ "$1" -eq 1 ]; then echo "1 open thread"; else echo "$1 open threa
 
 cmd_list() {
   [ $# -eq 0 ] || usage
-  local f
+  local file
   load_store
   load_project
-  set --
-  for f in "$STORE/$PROJECT"/*.md; do
-    if [ -f "$f" ] && [ ! -L "$f" ]; then set -- "$@" "$f"; fi
-  done
+  while IFS= read -r file; do set -- "$@" "$file"; done < <(open_files "$STORE/$PROJECT"; adopted_files)
   if [ $# -eq 0 ]; then echo "$PROJECT: no open threads"; return; fi
   echo "$PROJECT: $(count $#)"
   read_threads "$@" | print_threads
