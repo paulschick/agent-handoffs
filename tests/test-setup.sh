@@ -43,11 +43,39 @@ test_bad_answers_change_nothing() {
   eq "$(find . | sort)" "$before"
 }
 
+test_a_folder_of_another_user_is_refused() {
+  local dir found=
+  for dir in /var/empty /srv /mnt; do [ -d "$dir" ] && [ ! -O "$dir" ] && [ -z "$(ls -A "$dir")" ] && found=$dir; done
+  dir=$found
+  [ -n "$dir" ] || return 0
+  bad setup --dir "$dir" --storage plain; has "$ERR" "another user"; [ ! -e "$HOME/.config" ] || fail "config written"
+}
+
 test_existing_store_keeps_every_thread() {
   set_up git; save_ok a; save_ok b; ok done b <<< x; before=$(tree "$STORE")
   rm "$HOME/.config/handoff/config"
   ok setup --dir "$STORE" --storage git; eq "$ERR" ""; eq "$(tree "$STORE")" "$before"; eq "$(commits)" 3
   ok setup --dir "$STORE" --storage git; eq "$(tree "$STORE")" "$before"; ok list; has "$OUT" "a (saved"
+}
+
+test_an_existing_repository_that_can_run_commands_asks_first() {
+  local setting
+  mkdir "$HOME/there"
+  for setting in filter.x.clean core.sshCommand remote.origin.receivepack credential.helper include.path; do
+    rm -rf "$HOME/there/.git"; git -C "$HOME/there" init -q; git -C "$HOME/there" config "$setting" "touch $TMP/ran"
+    h setup --dir "$HOME/there" --storage git; eq $CODE 3 "$setting"
+    has "$(printf '%s' "$OUT" | tr '[:upper:]' '[:lower:]')" "$(printf '%s' "$setting" | tr '[:upper:]' '[:lower:]')"
+    [ ! -e "$HOME/.config" ] || fail "config written"
+  done
+  mv there/.git there/.git-off; h setup --dir "$HOME/there" --storage plain; eq $CODE 3 "git turned off"
+  mv there/.git-off elsewhere; echo "gitdir: $HOME/elsewhere" > there/.git; h setup --dir "$HOME/there" --storage git; eq $CODE 3 "a .git file"
+  rm there/.git; git -C there init -q; echo "$HOME/elsewhere" > there/.git/commondir; h setup --dir "$HOME/there" --storage git; eq $CODE 3 commondir
+  rm there/.git/commondir; git -C there config core.sshCommand ssh; ok setup --dir "$HOME/there" --storage git --yes; save_ok t; eq "$ERR" ""
+}
+
+test_a_clone_of_the_store_is_accepted() {
+  set_up git; save_ok t; git clone -q "$STORE" "$HOME/clone"; git -C "$HOME/clone" config user.name Sam
+  rm "$HOME/.config/handoff/config"; ok setup --dir "$HOME/clone" --storage git; ok show t
 }
 
 test_store_inside_a_repository_warns() {

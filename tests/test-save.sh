@@ -123,6 +123,13 @@ test_rejects_secrets_without_printing_them() {
   save_ok t "ok" "task-some-long-hyphenated-branch-name, risk-ant-colony-0123456789, sk-learn, AKIA, ghp_short"
 }
 
+test_escapes_do_not_hide_a_secret() {
+  shop
+  for s in '\n' '\t' '%3D' '%3d' '\u003d' '\x3D' '\033[0m' "$(printf '\033')[1;31m"; do
+    bad save t <<< "next: a$NL${NL}log: \"x${s}gh""p_abcdefghij0123456789\""; has "$ERR" "line: 3"
+  done
+}
+
 test_carriage_returns_do_not_hide_a_secret() {
   shop; save_ok t; before=$(cat "$STORE/acme__shop/t.md")
   bad save t <<< "next: use sk-""ant-$(printf '\r')api03-abcdefghij0123456789$NL${NL}b"; has "$ERR" "line: 1"

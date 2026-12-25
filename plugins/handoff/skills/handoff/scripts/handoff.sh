@@ -73,15 +73,17 @@ load_project() {
 }
 
 # The last two parts of the URL. SSH and HTTPS forms of one URL give the same name.
+# The user and password go first, because a password can hold any of the characters that the rest looks for.
 name_from_url() {
-  printf '%s\n' "$1" | sed -e 's|[?#].*||' -e 's|:|/|g' -e 's|//*$||' -e 's|\.git$||' |
+  folder_name "$(printf '%s' "$1" | tr '[:cntrl:]' '-' |
+    sed -e 's|^\([^/]*//\)\{0,1\}[^/]*@|\1|' -e 's|[?#].*||' -e 's|:|/|g' -e 's|//*$||' -e 's|\.git$||' |
     awk -F/ '{ n = 0; for (i = 1; i <= NF; i++) if ($i != "" && $i != "." && $i != "..") p[++n] = $i
-               if (n > 1) print p[n-1] "__" p[n]; else print p[n] }' | lower
+               if (n > 1) print p[n-1] "__" p[n]; else print p[n] }' | lower)"
 }
 
 # The path relative to home, or the full path outside it, with / written as __
 name_from_path() {
-  local home path=$1 name
+  local home path=$1
   home=$(real "$HOME")
   case $path in
     "$home") path=_home ;;
@@ -89,10 +91,23 @@ name_from_path() {
     "$home"/*) path=${path#"$home"/} ;;
     *) path=${path#/} ;;
   esac
-  name=$(printf '%s' "$path" | tr '\n' '-' | sed 's|/|__|g' | lower)
+  folder_name "$path"
+}
+
+folder_name() {
+  local name
+  name=$(printf '%s' "$1" | tr '[:cntrl:]' '-' | sed 's|/|__|g' | lower)
   # File systems limit a name to 255 bytes.
-  [ ${#name} -le 200 ] || name=${name:0:180}-$(printf '%s' "$path" | cksum | cut -d' ' -f1)
+  [ ${#name} -le 200 ] || name=$(shorten "$name" 180)-$(printf '%s' "$1" | cksum | cut -d' ' -f1)
   printf '%s\n' "$name"
+}
+
+# shorten <text> <bytes>: the start of a longer text, without half a UTF-8 character at the end
+shorten() {
+  local text=${1:0:$2}
+  while case $text in *[$'\200'-$'\277']) true ;; *) false ;; esac; do text=${text%?}; done
+  case $text in *[$'\300'-$'\377']) text=${text%?} ;; esac
+  printf '%s' "$text"
 }
 
 valid_name() {
@@ -117,6 +132,7 @@ find_thread() {
       ;;
     *)
       valid_name "$arg" || die "bad thread name '$arg': use lowercase letters, digits and hyphens, at most 100"
+      [ ! -L "$STORE/$PROJECT" ] || die "refusing to follow a symlink: $STORE/$PROJECT"
       THREAD=$STORE/$PROJECT/$arg.md
       [ -e "$THREAD" ] || find_adopted "$arg"
       ;;
@@ -147,7 +163,8 @@ field() {
 }
 
 SECRETS='-----BEGIN [A-Z0-9 ]*PRIVATE KEY'
-SECRETS=$SECRETS'|(^|[^A-Za-z0-9])((AKIA|ASIA)[A-Z0-9]{16}'
+# A key can also follow an escape, such as \n or \u003d in a log, %3D in a URL, or a color code in terminal output.
+SECRETS=$SECRETS'|(^|[^A-Za-z0-9]|\\(u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|[a-z])|%[0-9A-Fa-f]{2}|\[[0-9;]*m)((AKIA|ASIA)[A-Z0-9]{16}'
 SECRETS=$SECRETS'|gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}'
 SECRETS=$SECRETS'|xox[a-z]-[A-Za-z0-9-]{10}|xapp-[A-Za-z0-9-]{10}'
 SECRETS=$SECRETS'|sk-(ant|proj|svcacct|admin)-[A-Za-z0-9_-]{10}|sk-[A-Za-z0-9]{20})'
@@ -178,11 +195,12 @@ claim() {
 store_has_git() { [ -e "$STORE/.git" ] && git --version > /dev/null 2>&1; }
 
 # Naming .git here stops git from ever finding a repository around the store instead. The other settings keep the
-# user's own ignore rules, signing and hooks, which are meant for code, away from the store.
+# user's own ignore rules and signing, which are meant for code, away from the store. No hook or file monitor runs, not
+# even one from the store itself: the user allowed this script to run without asking, not whatever .git names.
 store_git() {
   (cd "$STORE" && GIT_TERMINAL_PROMPT=0 git --git-dir="$STORE/.git" --work-tree="$STORE" \
     -c core.excludesFile=/dev/null -c core.autocrlf=false -c commit.gpgSign=false \
-    -c core.hooksPath="$STORE/.git/hooks" "$@" < /dev/null)
+    -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@" < /dev/null)
 }
 
 # For commands that reach the remote. An agent cannot answer a prompt, and a remote may never answer at all, so this
@@ -212,7 +230,7 @@ store_git_remote() {
 remote_name() { store_git remote | grep -x origin || store_git remote | head -n 1; }
 
 # The first line of an error, without any password that a URL in it holds
-first_line() { printf '%s\n' "${1:-git gave no reason}" | head -n 1 | sed 's|://[^/@ ]*@|://|g'; }
+first_line() { printf '%s\n' "${1:-git gave no reason}" | head -n 1 | sed 's|://[^/ ]*@|://|g'; }
 
 try_commit() {
   local message=$1
@@ -257,6 +275,7 @@ keep_version() {
   [ -f "$THREAD" ] || return 0
   if store_has_git && ! store_git status --porcelain --untracked-files=all -- "$THREAD" 2>&1 | grep -q .; then return 0; fi
   folder=$STORE/.history/${project##*/}
+  [ ! -L "$STORE/.history" ] && [ ! -L "$folder" ] || die "nothing saved. Refusing to follow a symlink: $folder"
   mkdir -p "$folder" || die "nothing saved. Cannot create $folder"
   claim "$folder" "$(basename "$THREAD" .md)-$(date -u +%Y%m%dT%H%M%SZ)"
   cat "$THREAD" 2>/dev/null > "$CLAIMED" && return
@@ -292,6 +311,8 @@ cmd_save() {
   [ ! -f "$THREAD" ] || dir=$(field "$THREAD" dir)
   # Later saves keep dir, unless that folder is gone. The work is then wherever this session runs.
   [ -d "$dir" ] || dir=$MAIN
+  # A line break in a folder's name would add lines of its own to the front matter.
+  case $dir in *[[:cntrl:]]*) dir='' ;; esac
   TMP_FILE=$(mktemp "$pdir/.tmp.XXXXXX") || die "cannot write in $pdir"
   {
     printf -- '---\nnext: %s\ndir: %s\n' "$next" "$dir" &&
@@ -471,17 +492,8 @@ list_all() {
   [ -n "$any" ] || echo "no open threads in any project"
 }
 
-# clip <text>: at most 200 bytes, without cutting a UTF-8 character in half
-clip() {
-  local text=$1
-  if [ ${#text} -gt 200 ]; then
-    text=${text:0:197}
-    while case $text in *[$'\200'-$'\277']) true ;; *) false ;; esac; do text=${text%?}; done
-    case $text in *[$'\300'-$'\377']) text=${text%?} ;; esac
-    text=$text...
-  fi
-  printf '%s' "$text"
-}
+# clip <text>: at most 200 bytes
+clip() { if [ ${#1} -gt 200 ]; then printf '%s...' "$(shorten "$1" 197)"; else printf '%s' "$1"; fi; }
 
 # For a session start hook. Its output goes into the session, so it stays short.
 list_hook() {
@@ -564,6 +576,16 @@ is_store() {
   done
 }
 
+# Prints what could make git run commands in a repository that this script may not have made: each setting that git does
+# not write by itself. The values can hold secrets, so it prints only the names.
+risky_settings() {
+  if [ ! -d "$1" ] || [ -L "$1" ] || [ -e "$1/commondir" ]; then echo "  settings in another folder"; return; fi
+  { git config --file "$1/config" --name-only --list 2>/dev/null || echo "a config file that git cannot read"; } |
+    grep -vE -e '^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)$' \
+      -e '^(user\.(name|email)|extensions\.(objectformat|refstorage))$' \
+      -e '^(remote\..*\.(url|pushurl|fetch)|branch\..*\.(remote|merge))$' | tr '\001-\011\013-\037\177' '?' | sed 's/^/  /'
+}
+
 # Whether a URL has a password or a token in it. A user name alone is normal for ssh, but in https it can be a token.
 has_credentials() {
   local user=${1#*://}
@@ -595,7 +617,7 @@ setup_status() {
 
 cmd_setup() {
   [ $# -gt 0 ] || { setup_status; return; }
-  local dir='' storage='' remote='' yes='' old='' target source asks='' outer
+  local dir='' storage='' remote='' yes='' old='' target source asks='' outer repo risky
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1; shift; continue ;;
@@ -631,6 +653,8 @@ cmd_setup() {
   esac
   ! has_credentials "$remote" || die "the remote's URL holds a password or a token, which git would store in clear text. Use SSH or a credential helper instead"
 
+  # Git trusts the settings in a repository that it is pointed at, and its owner could put commands there.
+  [ ! -d "$target" ] || [ -O "$target" ] || die "nothing changed. $target belongs to another user"
   if [ "$source" != "$target" ]; then
     case $target/ in "$source"/*) die "the new store cannot be inside the old one: $source" ;; esac
     case $source/ in "$target"/*) die "the old store is inside that folder: $source" ;; esac
@@ -640,6 +664,11 @@ cmd_setup() {
     asks="move the store from $source to $target$NL"
   elif [ -z "$old" ] && [ -d "$target" ]; then
     is_store "$target" || die "nothing changed. $target already has other files in it. Choose an empty or a new folder"
+    for repo in "$target/.git" "$target/.git-off"; do
+      [ -e "$repo" ] || [ -L "$repo" ] || continue
+      risky=$(risky_settings "$repo")
+      [ -z "$risky" ] || asks="${asks}use $repo, which has settings that can run commands at every save:$NL$risky$NL"
+    done
   fi
   if [ "$storage" = plain ] && [ -e "$source/.git" ]; then
     [ ! -e "$source/.git-off" ] || die "nothing changed. $source has both .git and .git-off. Move one of them away first"

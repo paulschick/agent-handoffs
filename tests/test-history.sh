@@ -42,12 +42,12 @@ test_run_from_a_git_hook() {
 
 test_failed_commit_warns_once_and_is_caught_up() {
   git_store; work; save_ok a
-  printf '#!/bin/sh\necho no commits today >&2\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
-  save_ok b one "# Missed"; eq "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" 1 "warning lines"; has "$ERR" "no commits today"
+  block_commits
+  save_ok b one "# Missed"; eq "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" 1 "warning lines"; has "$ERR" "COMMIT_EDITMSG"
   [ -f "$STORE/work/b.md" ] || fail "not saved"
   save_ok b two "# Second"
   has "$(cat "$STORE"/.history/work/b-*.md)" "# Missed" "uncommitted version kept"
-  rm "$STORE/.git/hooks/pre-commit"
+  rmdir "$STORE/.git/COMMIT_EDITMSG"
   save_ok c; eq "$ERR" ""; clean; has "$(git -C "$STORE" ls-files)" "work/b.md"
 }
 
@@ -81,6 +81,24 @@ saves_at_once() {
 test_saves_at_the_same_time_plain() { plain_store; saves_at_once; }
 test_saves_at_the_same_time_git() { git_store; saves_at_once; clean; }
 
+test_programs_named_in_the_store_do_not_run() {
+  git_store; work; printf '#!/bin/sh\ntouch "%s/ran"\n' "$TMP" > "$TMP/program"; chmod +x "$TMP/program"
+  mkdir -p "$STORE/.git/hooks"; cp "$TMP/program" "$STORE/.git/hooks/pre-commit"; git -C "$STORE" config core.fsmonitor "$TMP/program"
+  save_ok t; eq "$ERR" ""; [ ! -e "$TMP/ran" ] || fail "a program ran"; eq "$(git -C "$STORE" rev-list --count HEAD)" 1
+}
+
+test_a_history_link_out_of_the_store_is_refused() {
+  plain_store; work; save_ok t one; mkdir "$HOME/out"; ln -s "$HOME/out" "$STORE/.history"
+  bad save t <<< "next: two$NL${NL}b"; has "$ERR" symlink; eq "$(ls "$HOME/out")" ""
+  has "$(cat "$STORE/work/t.md")" "next: one"; eq "$(find "$STORE" -name '.tmp*')" ""
+}
+
+test_a_project_link_out_of_the_store_is_refused() {
+  plain_store; work; save_ok t; mv "$STORE/work" "$HOME/out"; ln -s "$HOME/out" "$STORE/work"
+  for c in save show done; do bad $c t <<< "next: two$NL${NL}b"; has "$ERR" symlink; done
+  eq "$(ls "$HOME/out")" t.md
+}
+
 test_the_users_own_hooks_do_not_run() {
   mkdir hooks template template/hooks; printf '#!/bin/sh\ntouch "%s/ran"\nexit 1\n' "$TMP" > hooks/pre-commit; chmod +x hooks/pre-commit
   cp hooks/pre-commit template/hooks/
@@ -92,7 +110,7 @@ test_the_users_own_hooks_do_not_run() {
 
 test_uncommitted_version_is_kept_with_untracked_files_hidden() {
   git config --global status.showUntrackedFiles no
-  git_store; work; mkdir -p "$STORE/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
+  git_store; work; block_commits
   save_ok t one "# One"; has "$ERR" "failed"; hasnt "$ERR:" "it: :"
   save_ok t two "# Two"; has "$(cat "$STORE"/.history/work/t-*)" "# One"
 }

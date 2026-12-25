@@ -63,6 +63,9 @@ starts, it lists the open threads of the project you are in.
    - **Plain folder:** every save puts a dated copy of the version before it in `.history/`.
    - **Git with a private remote:** every commit is also pushed. The tool only pushes. It never pulls or merges.
 
+If you point it at an existing store whose git settings could run commands, it lists them and asks first. Git hooks never
+run in the store.
+
 Run it again to move the store, add or remove the remote, or turn git off and on. Moving and turning git off ask first,
 and keep every thread and its history.
 

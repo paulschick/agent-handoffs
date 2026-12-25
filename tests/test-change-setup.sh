@@ -23,7 +23,7 @@ test_push_every_save_and_catch_up() {
 
 test_failed_commit_and_push_warn_once() {
   bare; used_store git; ok setup --remote "$REMOTE"; rm -rf "$REMOTE"
-  mkdir -p "$STORE/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$STORE/.git/hooks/pre-commit"; chmod +x "$STORE/.git/hooks/pre-commit"
+  block_commits
   save_ok t v3; warned_once "commit"
 }
 
@@ -103,6 +103,12 @@ test_old_store_is_gone() {
 test_a_token_in_the_remote_is_refused() {
   used_store git; bad setup --remote "https://gh""p_abcdefghij0123456789@example.com/a/b.git"
   hasnt "$ERR" abcdefghij; hasnt "$(cat "$STORE/.git/config")" abcdefghij
+}
+
+test_a_password_in_an_existing_remote_is_not_printed() {
+  used_store git; git -C "$STORE" remote add origin "https://sam:hunt@er2@127.0.0.1:1/x.git"
+  ok setup; has "$OUT" "pushed to https://127.0.0.1:1/x.git"
+  save_ok t v3; has "$ERR" "push"; hasnt "$ERR" er2
 }
 
 test_ssh_remotes_with_a_user_are_accepted() {

@@ -140,6 +140,39 @@ test_unusual_directories() {
   save_ok t; ok show t
 }
 
+test_a_password_in_the_remote_stays_out_of_the_name() {
+  git_store; repo r; cd r || exit 1; git remote add origin x
+  for url in https://sam:hunter2@example.com/shop.git https://hunter2@example.com/shop 'https://sam:a@hunter2@example.com/shop' \
+    'https://sam:x#hunter2@example.com/shop.git' ssh://sam:hunter2@example.com/shop.git git@example.com:shop.git; do
+    git remote set-url origin "$url"
+    project_is example.com__shop
+  done
+  git remote set-url origin 'https://sam:hunter2#x@example.com/acme/shop.git'; project_is acme__shop
+  save_ok t; hasnt "$OUT$(git -C "$STORE" log --format=%B)$(cat "$STORE"/*/t.md)" hunter2
+}
+
+test_control_characters_in_names() {
+  plain_store; repo r; cd r || exit 1
+  git config remote.origin.url "https://example.com/a/b${NL}c/d$(printf '\033')[31m"
+  save_ok t; eq "$ERR" ""; ok list; eq "$ERR" ""; has "$OUT" "1 open thread"; hasnt "$OUT" "$(printf '\033')"
+  cd "$HOME" || exit 1; mkdir "x${NL}branch: forged$NL---${NL}forged"; cd x*forged || exit 1
+  save_ok t; ok list; has "$OUT" "t (saved just now)"; hasnt "$OUT" MISSING
+  ok show t; hasnt "$OUT" "${NL}branch: forged"
+}
+
+test_long_names() {
+  plain_store; repo r; cd r || exit 1
+  long=$(printf 'o%.0s' $(seq 1 150)); git remote add origin "https://example.com/$long/$long"
+  save_ok t; ok show t
+  repo "$HOME/r2" "https://example.com/$long/${long}x"; cd "$HOME/r2" || exit 1; ok list; has "$OUT" "no open threads"
+  # One of these two is cut in the middle of a two-byte character, which some file systems refuse.
+  wide=$(printf '\303\251%.0s' $(seq 1 55))
+  for first in a ab; do
+    mkdir -p "$HOME/$first/$wide/$wide"; cd "$HOME/$first/$wide/$wide" || exit 1
+    save_ok t; ok show t
+  done
+}
+
 test_dir_is_set_again_when_the_folder_moved() {
   plain_store; repo old https://example.com/acme/shop.git; (cd old && save_ok t)
   mv old new; cd new || exit 1

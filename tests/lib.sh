@@ -26,6 +26,9 @@ bad() {
   case $ERR in "handoff: "* | "usage: "*) ;; *) fail "handoff $1 crashed: $ERR" ;; esac
 }
 
+# Makes every commit in the store fail, whoever runs the tests: git cannot write its message file over a folder.
+block_commits() { rm -f "$STORE/.git/COMMIT_EDITMSG"; mkdir "$STORE/.git/COMMIT_EDITMSG"; }
+
 # save_ok <thread> [next] [body]
 save_ok() { ok save "$1" <<< "next: ${2:-Do the next thing.}$NL$NL${3:-# Body}"; }
 
@@ -53,7 +56,8 @@ tree() { (cd "$1" && find . -type f ! -path './.git/*' ! -path './.git-off/*' | 
 
 run_one() {
   if (
-    TMP=$(cd "$(mktemp -d)" && pwd -P)
+    # In bash 3.2 cd "" stays where it is, and the trap would then delete the current directory.
+    TMP=$(mktemp -d) && [ -n "$TMP" ] && TMP=$(cd "$TMP" && pwd -P) && [ -n "$TMP" ] || exit 1
     trap 'chmod -R u+w "$TMP"; rm -rf "$TMP"' EXIT
     export HOME=$TMP/home
     mkdir "$HOME" && cd "$HOME" || exit 1
@@ -69,7 +73,7 @@ run_one() {
 # Four tests at a time, so that a slow file does not hold up the run.
 run_tests() {
   local t n=0
-  logs=$(mktemp -d)
+  logs=$(mktemp -d) || exit 1
   for t in $(declare -F | sed -n 's/^declare -f \(test_.*\)/\1/p'); do
     run_one "$t" &
     n=$((n + 1))
