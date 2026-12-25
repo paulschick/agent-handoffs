@@ -107,7 +107,7 @@ test_a_token_in_the_remote_is_refused() {
 
 test_ssh_remotes_with_a_user_are_accepted() {
   used_store git; export GIT_SSH_COMMAND=false
-  for url in git@example.com:a/b.git ssh://git@example.com:22/a/b.git "ssh://git@[::1]/a/b.git" https://example.com/@a/b.git; do
+  for url in git@example.com:a/b.git ssh://git@example.com:22/a/b.git "ssh://git@[::1]/a/b.git" SSH://git@example.com/a git+ssh://git@example.com/a https://example.com/@a/b.git; do
     git -C "$STORE" remote remove origin 2>/dev/null
     git config --global url."$HOME/nowhere/".insteadOf https://example.com/
     ok setup --remote "$url"; eq "$(git -C "$STORE" config remote.origin.url)" "$url"
@@ -119,6 +119,15 @@ test_a_remote_that_never_answers() {
   git -C "$STORE" remote add origin git@example.com:sam/x.git
   export GIT_SSH_COMMAND=$TMP/ssh HANDOFF_PUSH_SECONDS=2; SECONDS=0
   save_ok t v3; warned_once "no answer"; [ $SECONDS -lt 12 ] || fail "took $SECONDS seconds"
+}
+
+test_an_interrupted_push_stops_at_once() {
+  used_store git; printf '#!/bin/sh\ntouch "%s/started"\nsleep 20\n' "$TMP" > "$TMP/ssh"; chmod +x "$TMP/ssh"
+  git -C "$STORE" remote add origin git@example.com:sam/x.git; export GIT_SSH_COMMAND=$TMP/ssh GIT_SSH_VARIANT=ssh
+  set -m; "$BASH" "$HANDOFF" save t <<< "next: a$NL${NL}b" > /dev/null 2>&1 & pid=$!; set +m
+  for n in $(seq 1 100); do [ -e "$TMP/started" ] && break; sleep 0.1; done
+  [ -e "$TMP/started" ] || fail "the push never started"
+  SECONDS=0; kill -TERM -- "-$pid"; wait "$pid" 2> /dev/null; [ $SECONDS -lt 8 ] || fail "took $SECONDS seconds"
 }
 
 test_a_failing_remote_is_tried_once() {

@@ -126,6 +126,8 @@ test_rejects_secrets_without_printing_them() {
 test_carriage_returns_do_not_hide_a_secret() {
   shop; save_ok t; before=$(cat "$STORE/acme__shop/t.md")
   bad save t <<< "next: use sk-""ant-$(printf '\r')api03-abcdefghij0123456789$NL${NL}b"; has "$ERR" "line: 1"
+  bad save t <<< "next: a$NL${NL}100%$(printf '\r')AK""IAABCDEFGHIJKLMNOP"; has "$ERR" "line: 3"
+  bad save t <<< "next: a$NL${NL}word$(printf '\r')AK""IAABCDEFGHIJKLMNOP"; has "$ERR" "line: 3"
   bad done t <<< "used sk-""ant-$(printf '\r')api03-abcdefghij0123456789"; has "$ERR" "line: 1"
   eq "$(cat "$STORE/acme__shop/t.md")" "$before"
 }

@@ -84,6 +84,18 @@ test_a_save_during_done_is_not_lost() {
   eq "$(cat "$TMP/errors")" ""; eq "$(find "$STORE" -name '.tmp*')" ""
 }
 
+test_two_sessions_finish_one_thread() {
+  plain_store; mkdir w; cd w || exit 1
+  for n in 1 2 3 4 5 6; do
+    save_ok "t$n" next "# Body $n"
+    for k in 1 2 3; do "$BASH" "$HANDOFF" done "t$n" <<< "By $k" > /dev/null 2>&1 & done
+    wait
+    eq "$(grep -rl "# Body $n" "$STORE/w" | wc -l | tr -d ' ')" 1 "copies of thread $n"
+    [ ! -e "$STORE/w/t$n.md" ] || fail "still open"
+  done
+  eq "$(tree "$STORE/w" | wc -l | tr -d ' ')" 6 "files left"
+}
+
 test_folders_named_done() {
   STORE=$HOME/done/handoffs; ok setup --dir "$STORE" --storage plain
   mkdir -p done; cd done || exit 1

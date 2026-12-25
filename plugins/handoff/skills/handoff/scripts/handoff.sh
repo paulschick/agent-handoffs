@@ -153,7 +153,14 @@ SECRETS=$SECRETS'|xox[a-z]-[A-Za-z0-9-]{10}|xapp-[A-Za-z0-9-]{10}'
 SECRETS=$SECRETS'|sk-(ant|proj|svcacct|admin)-[A-Za-z0-9_-]{10}|sk-[A-Za-z0-9]{20})'
 
 # Reads text on standard input. Prints the line numbers that look like secrets, never the text.
-secret_lines() { tr -d '\r' | grep -anE -e "$SECRETS" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//'; }
+# Looks at the text with and without carriage returns, because one can split a key in two or sit right before it.
+secret_lines() {
+  local text
+  text=$(cat)
+  { printf '%s\n' "$text"; printf '%s\n' "$text" | tr -d '\r'; } |
+    awk -v n="$(printf '%s\n' "$text" | wc -l)" '{ print (NR > n ? NR - n : NR) ":" $0 }' |
+    grep -aE -e "$SECRETS" | cut -d: -f1 | sort -un | tr '\n' ' ' | sed 's/ $//'
+}
 
 trim() { printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
 
@@ -187,10 +194,13 @@ store_git_remote() {
   GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no" store_git "$@" 2>&1 &
   pid=$!
   set +m
+  trap 'kill -TERM -- "-$pid" 2>/dev/null; exit 130' INT TERM
   SECONDS=0
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$SECONDS" -ge "$limit" ]; then
-      kill -TERM -- "-$pid"
+      kill -TERM -- "-$pid" 2>/dev/null
+      sleep 0.2
+      kill -KILL -- "-$pid" 2>/dev/null
       echo "no answer after $limit seconds"
       return 1
     fi
@@ -560,7 +570,7 @@ has_credentials() {
   user=${user%%/*}
   case $1 in *://*) ;; *) return 1 ;; esac
   case $user in *@*) user=${user%@*} ;; *) return 1 ;; esac
-  case $1 in ssh://*) case $user in *:*) return 0 ;; *) return 1 ;; esac ;; esac
+  case $(printf '%s' "${1%%://*}" | lower) in *ssh*) case $user in *:*) return 0 ;; *) return 1 ;; esac ;; esac
 }
 
 setup_status() {
