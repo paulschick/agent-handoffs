@@ -130,9 +130,11 @@ names. Delete that file and the store only if you no longer want them.
 
 ```
 /bin/bash tests/run.sh
+/bin/bash tests/lint.sh
 ```
 
-The tests use temporary folders and never touch your store.
+The tests use temporary folders and never touch your store. The second command needs `shellcheck`. Both also run on every
+push to `master` and every pull request, with the tests on macOS and Linux.
 
 ## License
 

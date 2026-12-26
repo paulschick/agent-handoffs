@@ -19,6 +19,7 @@ test_new_plain_store() {
 }
 
 test_tilde_spaces_and_trailing_slash() {
+  # shellcheck disable=SC2088  # The script expands the tilde itself.
   ok setup --dir '~/My Notes/handoffs/' --storage git; eq "$(config)" "dir=$HOME/My Notes/handoffs"
   save_ok t; ok show t; ok list; has "$OUT" "$HOME/My Notes/handoffs/_home/t.md"
 }

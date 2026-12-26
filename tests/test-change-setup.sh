@@ -131,7 +131,7 @@ test_an_interrupted_push_stops_at_once() {
   used_store git; printf '#!/bin/sh\ntouch "%s/started"\nsleep 20\n' "$TMP" > "$TMP/ssh"; chmod +x "$TMP/ssh"
   git -C "$STORE" remote add origin git@example.com:sam/x.git; export GIT_SSH_COMMAND=$TMP/ssh GIT_SSH_VARIANT=ssh
   set -m; "$BASH" "$HANDOFF" save t <<< "next: a$NL${NL}b" > /dev/null 2>&1 & pid=$!; set +m
-  for n in $(seq 1 100); do [ -e "$TMP/started" ] && break; sleep 0.1; done
+  for _ in $(seq 1 100); do [ -e "$TMP/started" ] && break; sleep 0.1; done
   [ -e "$TMP/started" ] || fail "the push never started"
   SECONDS=0; kill -TERM -- "-$pid"; wait "$pid" 2> /dev/null; [ $SECONDS -lt 8 ] || fail "took $SECONDS seconds"
 }
