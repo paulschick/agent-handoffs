@@ -21,15 +21,16 @@ In Claude Code:
 /plugin install handoff@agent-handoffs
 ```
 
-Then start a new session and type `/handoff setup`.
+Then start a new session and type `/handoff:handoff setup`.
 
-The full command name is `/handoff:handoff`. Plain `/handoff` also works, unless another command uses that name.
+The short name, such as `/handoff setup`, also works if nothing else you have installed is called `handoff`. If another
+plugin has a `handoff` skill, the short name can run that one instead, so use the full name.
 
 ### As a personal skill, or for another agent
 
 Copy `plugins/handoff/skills/handoff` into the agent's skills folder, such as `~/.claude/skills/handoff` for Claude
-Code or `~/.agents/skills/handoff` for agents that read that folder. In Claude Code, `/handoff setup` then also offers
-the hook that lists open threads when a session starts.
+Code or `~/.agents/skills/handoff` for agents that read that folder. The command is then `/handoff`, without the prefix.
+In Claude Code, `/handoff setup` also offers the hook that lists open threads when a session starts.
 
 Other agents have no such hook. Add a line like this to their global instructions, with the full path:
 
@@ -43,12 +44,12 @@ Every agent on the machine uses the same store, so you can save in one and pick 
 
 | You type | What happens |
 |---|---|
-| `/handoff` | Saves this session as a thread |
-| `/handoff focus on the tests` | The same, with a hint about what the next session should focus on |
-| `/handoff next`, or "what's next?" | Shows the project's open threads and picks one up |
-| `/handoff done` | Finishes a thread, with a one-line outcome |
-| `/handoff all` | Lists open threads in every project |
-| `/handoff setup` | Sets up the store, or changes it later |
+| `/handoff:handoff` | Saves this session as a thread |
+| `/handoff:handoff focus on the tests` | The same, with a hint about what the next session should focus on |
+| `/handoff:handoff next`, or "what's next?" | Shows the project's open threads and picks one up |
+| `/handoff:handoff done` | Finishes a thread, with a one-line outcome |
+| `/handoff:handoff all` | Lists open threads in every project |
+| `/handoff:handoff setup` | Sets up the store, or changes it later |
 
 A thread is one line of work, kept as one markdown file. Saving it again replaces the file. When a Claude Code session
 starts, it lists the open threads of the project you are in.
@@ -58,7 +59,8 @@ a repository of the same name on another host does not. An SSH host alias counts
 
 ## Setup choices
 
-`/handoff setup` runs once per machine and asks two questions. `/handoff` starts it if you have not run it yet.
+`/handoff:handoff setup` runs once per machine and asks two questions. Your first save starts it if you have not run it
+yet.
 
 1. **Where handoffs live:** `~/.agents/handoffs` by default, `~/.claude/handoffs`, or a folder you choose.
 2. **How they are stored:**
@@ -88,10 +90,11 @@ Bash(<full path to handoff.sh> show *)
 Bash(<full path to handoff.sh> done *)
 ```
 
+- If you set `CLAUDE_CONFIG_DIR`, the rules go in `settings.json` in that folder instead.
 - The rules are optional. Without them, default mode asks each time, and auto mode checks each command first.
 - `setup` has no rule on purpose, because it can move the store or send it to a remote.
-- A plugin's folder name contains its version, so the rules stop matching after an update. Run `/handoff setup` and the
-  skill offers to replace them. A wildcard for the version does not work in auto mode.
+- A plugin's folder name contains its version, so the rules stop matching after an update. Run
+  `/handoff:handoff setup` and the skill offers to replace them. A wildcard for the version does not work in auto mode.
 - The script writes only to the store and to `~/.config/handoff/config`.
 
 ## Stale flags

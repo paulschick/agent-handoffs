@@ -28,6 +28,10 @@ folder during the session, go back to the one the work belongs to before you run
 
 If the script says that it is not set up, do [Set up](#set-up) first, then go on with what the user asked for.
 
+When you tell the user a command to type, write the full name, such as `/handoff:handoff next`, if this line shows a real
+path instead of a variable name: plugin folder `${CLAUDE_PLUGIN_ROOT}`. Another plugin can have a `handoff` skill too, and
+`/handoff next` can then run that one. In any other install, write `/handoff next`.
+
 ## Save
 
 Never save a handoff unasked. When work is left unfinished at the end of a session, offer to save one.
@@ -133,6 +137,9 @@ and add `--yes` only after they agree.
 
 ### Permission rules
 
+The user's settings file is `~/.claude/settings.json`. If the environment variable `CLAUDE_CONFIG_DIR` is set, it is
+`settings.json` in that folder instead. Check the variable before you read or edit the file.
+
 In Claude Code, offer these rules after setup. Without them, saving and listing can ask for permission each time. Show
 them to the user, and say that they let this script run its everyday commands without asking. `setup` is left out on
 purpose, because it can move the store or send it to a remote.
@@ -144,7 +151,7 @@ Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh show *)
 Bash(${CLAUDE_SKILL_DIR}/scripts/handoff.sh done *)
 ```
 
-Only if the user agrees, add them to `permissions.allow` in `~/.claude/settings.json` with your edit tool. Keep
+Only if the user agrees, add them to `permissions.allow` in the user's settings file with your edit tool. Keep
 everything that is already there. If the file already has these rules with another path to `handoff.sh`, a plugin update
 has moved the script: offer to replace the old rules.
 
@@ -154,7 +161,7 @@ A plugin install already does this, so skip this step if the next line shows a r
 plugin folder `${CLAUDE_PLUGIN_ROOT}`.
 
 Otherwise offer this hook. It lists the project's open threads when a Claude Code session starts. Show it to the user,
-and only if they agree, add it to `hooks` in `~/.claude/settings.json` with your edit tool. Keep the hooks that are
+and only if they agree, add it to `hooks` in the user's settings file with your edit tool. Keep the hooks that are
 already there. If `SessionStart` exists, append to its list.
 
 ```json
